@@ -1,0 +1,10 @@
+
+> roomroast@0.1.0 dev
+> next dev --port 3010
+
+▲ Next.js 16.2.9 (Turbopack)
+- Local:         http://localhost:3010
+- Network:       http://192.168.2.165:3010
+- Environments: .env.local
+✓ Ready in 2.1s
+[?25h

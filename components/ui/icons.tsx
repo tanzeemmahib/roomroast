@@ -1,0 +1,55 @@
+import type { SVGProps } from "react";
+
+type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+
+function IconBase({ size = 20, children, ...props }: IconProps) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>{children}</svg>;
+}
+
+export const Icons = {
+  Flame: (props: IconProps) => <IconBase {...props}><path d="M13.5 2.5c.7 3-1.7 4.2-1.7 6.3 0 1.3.9 2.2 2 2.2 1.8 0 2.7-1.7 2.2-3.8 2.5 2 4 4.4 4 7.2A7.5 7.5 0 0 1 5 14.4c0-3.3 2-6.3 5.2-8.5-.1 2.6.7 4 2.1 4.4-.7-2.8.1-5.8 1.2-7.8Z" /><path d="M9 18c0-1.8 1.2-3.2 3-4.5 0 1.6 1.8 2 2.2 3.5.4 1.5-.6 3-2.2 3A3 3 0 0 1 9 18Z" /></IconBase>,
+  Sparkles: (props: IconProps) => <IconBase {...props}><path d="m12 3 1.2 3.3L16.5 7.5l-3.3 1.2L12 12l-1.2-3.3-3.3-1.2 3.3-1.2L12 3Z" /><path d="m18.5 14 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" /><path d="m5 13 .7 1.8 1.8.7-1.8.7L5 18l-.7-1.8-1.8-.7 1.8-.7L5 13Z" /></IconBase>,
+  Users: (props: IconProps) => <IconBase {...props}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></IconBase>,
+  Play: (props: IconProps) => <IconBase {...props}><path d="m7 4 13 8-13 8V4Z" /></IconBase>,
+  Search: (props: IconProps) => <IconBase {...props}><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></IconBase>,
+  Sliders: (props: IconProps) => <IconBase {...props}><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></IconBase>,
+  Plus: (props: IconProps) => <IconBase {...props}><path d="M12 5v14M5 12h14" /></IconBase>,
+  Wand: (props: IconProps) => <IconBase {...props}><path d="m15 4 5 5L8.5 20.5a2.1 2.1 0 0 1-3-3L17 6" /><path d="m6 3 .5 1.5L8 5l-1.5.5L6 7l-.5-1.5L4 5l1.5-.5L6 3ZM19 14l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2Z" /></IconBase>,
+  Copy: (props: IconProps) => <IconBase {...props}><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></IconBase>,
+  Edit: (props: IconProps) => <IconBase {...props}><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z" /></IconBase>,
+  Trash: (props: IconProps) => <IconBase {...props}><path d="M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v5M14 11v5" /></IconBase>,
+  Duplicate: (props: IconProps) => <IconBase {...props}><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></IconBase>,
+  ArrowRight: (props: IconProps) => <IconBase {...props}><path d="M5 12h14M13 6l6 6-6 6" /></IconBase>,
+  ArrowLeft: (props: IconProps) => <IconBase {...props}><path d="M19 12H5M11 18l-6-6 6-6" /></IconBase>,
+  Check: (props: IconProps) => <IconBase {...props}><path d="m5 12 4 4L19 6" /></IconBase>,
+  X: (props: IconProps) => <IconBase {...props}><path d="m6 6 12 12M18 6 6 18" /></IconBase>,
+  Clock: (props: IconProps) => <IconBase {...props}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></IconBase>,
+  Shield: (props: IconProps) => <IconBase {...props}><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10Z" /><path d="m9 12 2 2 4-5" /></IconBase>,
+  Wifi: (props: IconProps) => <IconBase {...props}><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 20h.01M2 9a14.5 14.5 0 0 1 20 0" /></IconBase>,
+  Brain: (props: IconProps) => <IconBase {...props}><path d="M9.5 4.5A3 3 0 0 0 4 6a3 3 0 0 0 .5 5.5A3.5 3.5 0 0 0 8 17h1.5M14.5 4.5A3 3 0 0 1 20 6a3 3 0 0 1-.5 5.5A3.5 3.5 0 0 1 16 17h-1.5M9.5 4.5V20M14.5 4.5V20M8 9h1.5M14.5 9H16M7.5 14h2M14.5 14h2" /></IconBase>,
+  Zap: (props: IconProps) => <IconBase {...props}><path d="m13 2-9 12h8l-1 8 9-12h-8l1-8Z" /></IconBase>,
+  Gamepad: (props: IconProps) => <IconBase {...props}><path d="M6 8h12a4 4 0 0 1 3.8 5.3l-1.4 4a2.5 2.5 0 0 1-4.1 1l-2-1.8H9.7l-2 1.8a2.5 2.5 0 0 1-4.1-1l-1.4-4A4 4 0 0 1 6 8Z" /><path d="M7 11v4M5 13h4M16.5 12h.01M18.5 14h.01" /></IconBase>,
+  Bot: (props: IconProps) => <IconBase {...props}><rect x="5" y="8" width="14" height="11" rx="3" /><path d="M12 8V4M9 4h6M8.5 13h.01M15.5 13h.01M9 17h6M3 13h2M19 13h2" /></IconBase>,
+  Jester: (props: IconProps) => <IconBase {...props}><path d="M5 10c.7-3.5 2.5-5.8 5.2-7 .4 2 1 3.2 1.8 3.7.8-.5 1.4-1.7 1.8-3.7 2.7 1.2 4.5 3.5 5.2 7" /><path d="M4 10c1.7 2 4.3 3 8 3s6.3-1 8-3" /><path d="M7 10V7M17 10V7M12 13v5" /><path d="M8.5 17.5c1 .8 2.2 1.2 3.5 1.2s2.5-.4 3.5-1.2" /><circle cx="5" cy="10" r="1.8" /><circle cx="19" cy="10" r="1.8" /><circle cx="12" cy="18" r="1.8" /></IconBase>,
+  Trophy: (props: IconProps) => <IconBase {...props}><path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4Z" /><path d="M7 6H3v2a4 4 0 0 0 4 4M17 6h4v2a4 4 0 0 1-4 4" /></IconBase>,
+  Volume: (props: IconProps) => <IconBase {...props}><path d="M11 5 6 9H2v6h4l5 4V5ZM15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" /></IconBase>,
+  VolumeOff: (props: IconProps) => <IconBase {...props}><path d="M11 5 6 9H2v6h4l5 4V5ZM16 9l6 6M22 9l-6 6" /></IconBase>,
+  ChevronDown: (props: IconProps) => <IconBase {...props}><path d="m6 9 6 6 6-6" /></IconBase>,
+  Library: (props: IconProps) => <IconBase {...props}><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" /></IconBase>,
+  Scan: (props: IconProps) => <IconBase {...props}><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" /><path d="M7 12h10M12 7v10" /></IconBase>,
+  Monitor: (props: IconProps) => <IconBase {...props}><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></IconBase>,
+  Menu: (props: IconProps) => <IconBase {...props}><path d="M4 7h16M4 12h16M4 17h16" /></IconBase>,
+  Mail: (props: IconProps) => <IconBase {...props}><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></IconBase>,
+  Lock: (props: IconProps) => <IconBase {...props}><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></IconBase>,
+  Eye: (props: IconProps) => <IconBase {...props}><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /></IconBase>,
+  EyeOff: (props: IconProps) => <IconBase {...props}><path d="m3 3 18 18M10.6 6.2A9 9 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-2.1 2.8M6.7 6.7C4 8.3 2.5 12 2.5 12s3.5 6 9.5 6a9 9 0 0 0 3-.5M10.7 10.7a2 2 0 0 0 2.6 2.6" /></IconBase>,
+  User: (props: IconProps) => <IconBase {...props}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></IconBase>,
+  Loader: (props: IconProps) => <IconBase {...props}><path d="M21 12a9 9 0 1 1-6.2-8.6" /></IconBase>,
+  Send: (props: IconProps) => <IconBase {...props}><path d="m22 2-7 20-4-9-9-4 20-7Z" /><path d="M22 2 11 13" /></IconBase>,
+  Key: (props: IconProps) => <IconBase {...props}><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2 2M14 9l2 2" /></IconBase>,
+  LogOut: (props: IconProps) => <IconBase {...props}><path d="M10 17l5-5-5-5M15 12H3M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /></IconBase>,
+  BadgeCheck: (props: IconProps) => <IconBase {...props}><path d="M12 3.5 15 2l2 2.6 3.4.4-.4 3.4L22 11l-2 2.6.4 3.4-3.4.4-2 2.6-3-1.5L9 20l-2-2.6-3.4-.4.4-3.4L2 11l2-2.6L3.6 5 7 4.6 9 2l3 1.5Z" /><path d="m8.5 11.5 2.2 2.2 4.8-5" /></IconBase>,
+  AlertCircle: (props: IconProps) => <IconBase {...props}><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 17h.01" /></IconBase>,
+  RotateCcw: (props: IconProps) => <IconBase {...props}><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></IconBase>,
+  Home: (props: IconProps) => <IconBase {...props}><path d="m3 11 9-8 9 8" /><path d="M5 10v10h14V10M9 20v-6h6v6" /></IconBase>,
+};

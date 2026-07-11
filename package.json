@@ -6,9 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit --incremental false",
+    "test": "tsc -p tsconfig.test.json && node --test .test-build/tests/logic.test.js"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.108.2",
+    "motion": "^12.42.2",
     "next": "16.2.9",
     "react": "19.2.4",
     "react-dom": "19.2.4"

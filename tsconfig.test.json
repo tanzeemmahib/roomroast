@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "rootDir": ".",
+    "outDir": ".test-build",
+    "types": ["node"]
+  },
+  "include": [
+    "tests/**/*.test.ts",
+    "lib/home-contract.ts",
+    "lib/loading.ts",
+    "lib/room-code.ts",
+    "lib/supabase-config.ts",
+    "lib/theme.ts"
+  ]
+}
