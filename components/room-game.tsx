@@ -5,9 +5,11 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { AppNav } from "./app-nav";
 import { Brand, TinyPill } from "./brand";
-import { ReactionDock } from "@/components/game/reaction-dock";
+import { FloatingReactionLayer } from "@/components/game/reactions/FloatingReactionLayer";
+import { ReactionControls } from "@/components/game/reactions/ReactionControls";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Icons } from "@/components/ui/icons";
+import { useGameReactions } from "@/hooks/use-game-reactions";
 import { AVATARS, MODE_INFO } from "@/lib/quiz-data";
 import { calculateScore, feedbackMessage, playerBadge, sortPlayers, wildTwistFor } from "@/lib/game";
 import { getQuiz, getSessionId, saveResult, subscribeRoom, updateRoom } from "@/lib/storage";
@@ -25,13 +27,14 @@ function avatarFor(id: string) {
   return AVATARS.find((avatar) => avatar.id === id) ?? AVATARS[0];
 }
 
-function RoomBackdrop({ children }: { children: React.ReactNode }) {
+function RoomBackdrop({ children, overlay }: { children: React.ReactNode; overlay?: React.ReactNode }) {
   return (
     <main className="room-theme-shell relative min-h-screen overflow-hidden">
       <div className="soft-grid pointer-events-none absolute inset-0" />
       <div className="room-theme-line room-theme-line-top pointer-events-none absolute left-0 top-24 h-px w-2/3" />
       <div className="room-theme-line room-theme-line-bottom pointer-events-none absolute bottom-24 right-0 h-px w-1/2" />
       {children}
+      {overlay}
     </main>
   );
 }
@@ -49,6 +52,7 @@ export function RoomGame({ code }: { code: string }) {
   const currentQuestion = quiz?.questions[room?.currentQuestion ?? 0];
   const me = room?.players.find((player) => player.id === playerId);
   const syncedTheme = room ? normalizeRoomTheme(room.settings.theme ?? DEFAULT_ROOM_THEME) : null;
+  const gameReactions = useGameReactions({ room, playerId, connected: connection === "live" });
 
   useEffect(() => {
     const timer = window.setTimeout(() => setPlayerId(getSessionId("player", code)), 0);
@@ -336,13 +340,22 @@ export function RoomGame({ code }: { code: string }) {
   }
 
   if (room.phase === "paused") return <Paused isHost={isHost} resumeGame={resumeGame} endGame={endGame} />;
+  const reactionControls = gameReactions.currentRoundId ? (
+    <ReactionControls
+      key={`${room.phase}:${gameReactions.currentRoundId}`}
+      available={gameReactions.available}
+      coolingDown={gameReactions.coolingDown}
+      sendReaction={gameReactions.sendReaction}
+    />
+  ) : null;
+  const reactionLayer = <FloatingReactionLayer reactions={gameReactions.reactions} />;
   if (room.phase === "question" && currentQuestion) {
-    return <QuestionScreen room={room} question={currentQuestion} quizLength={quiz.questions.length} isHost={isHost} me={me} remainingMs={remainingMs} answer={answer} reveal={revealAnswers} pause={pauseGame} end={endGame} />;
+    return <QuestionScreen room={room} question={currentQuestion} quizLength={quiz.questions.length} isHost={isHost} me={me} remainingMs={remainingMs} answer={answer} reveal={revealAnswers} pause={pauseGame} end={endGame} reactionControls={reactionControls} reactionLayer={reactionLayer} />;
   }
   if (room.phase === "reveal" && currentQuestion) {
-    return <RevealScreen room={room} question={currentQuestion} isHost={isHost} me={me} leaderboard={() => updateRoom(code, (active) => ({ ...active, phase: "leaderboard" }))} />;
+    return <RevealScreen room={room} question={currentQuestion} isHost={isHost} me={me} leaderboard={() => updateRoom(code, (active) => ({ ...active, phase: "leaderboard" }))} reactionControls={reactionControls} reactionLayer={reactionLayer} />;
   }
-  if (room.phase === "leaderboard") return <Leaderboard room={room} quizLength={quiz.questions.length} isHost={isHost} next={nextQuestion} end={endGame} />;
+  if (room.phase === "leaderboard") return <Leaderboard room={room} quizLength={quiz.questions.length} isHost={isHost} next={nextQuestion} end={endGame} reactionControls={reactionControls} reactionLayer={reactionLayer} />;
   return <FinalScreen room={room} isHost={isHost} quizTitle={quiz.title} />;
 }
 
@@ -399,7 +412,6 @@ function Lobby({
             <LobbyRule label="Intensity" value={room.settings.roastIntensity} />
             <LobbyRule label="Late join" value={room.settings.allowLateJoin ? "On" : "Off"} />
           </div>
-          <ReactionDock className="room-reaction-dock" playerName={me?.nickname ?? (isHost ? "Host" : "Guest")} compact />
           {isHost ? (
             <button disabled={!canStart} onClick={startQuestion} className="glow-button focus-ring mt-7 min-h-16 w-full max-w-md rounded-2xl bg-gradient-to-r from-orange-500 to-yellow-400 text-lg font-black text-black disabled:cursor-not-allowed disabled:opacity-35" type="button">
               {canStart ? "Start the game" : "Need at least 2 players"}
@@ -515,6 +527,8 @@ function QuestionScreen({
   reveal,
   pause,
   end,
+  reactionControls,
+  reactionLayer,
 }: {
   room: GameRoom;
   question: QuizQuestion;
@@ -526,13 +540,15 @@ function QuestionScreen({
   reveal: () => void;
   pause: () => void;
   end: () => void;
+  reactionControls: React.ReactNode;
+  reactionLayer: React.ReactNode;
 }) {
   const selected = me ? room.answers[me.id]?.choiceIndex : undefined;
   const percent = Math.max(0, (remainingMs / (room.settings.timePerQuestion * 1000)) * 100);
   const ranked = sortPlayers(room.players).slice(0, 3);
   const wildTwist = room.settings.mode === "wild" ? wildTwistFor(room.currentQuestion, quizLength) : null;
   return (
-    <RoomBackdrop>
+    <RoomBackdrop overlay={reactionLayer}>
       <GameTop
         room={room}
         label={`${MODE_INFO[room.settings.mode].icon} ${MODE_INFO[room.settings.mode].label}`}
@@ -594,19 +610,19 @@ function QuestionScreen({
               </div>
             ))}
           </div>
-          <ReactionDock className="room-reaction-dock" playerName={me?.nickname ?? "Player"} compact />
+          <div className="mt-4">{reactionControls}</div>
         </aside>
       </div>
     </RoomBackdrop>
   );
 }
 
-function RevealScreen({ room, question, isHost, me, leaderboard }: { room: GameRoom; question: QuizQuestion; isHost: boolean; me?: Player; leaderboard: () => void }) {
+function RevealScreen({ room, question, isHost, me, leaderboard, reactionControls, reactionLayer }: { room: GameRoom; question: QuizQuestion; isHost: boolean; me?: Player; leaderboard: () => void; reactionControls: React.ReactNode; reactionLayer: React.ReactNode }) {
   const answer = me ? room.answers[me.id] : undefined;
   const correct = answer?.choiceIndex === question.correctIndex;
   const streakProgress = me ? Math.min(100, Math.max(8, me.streak * 20)) : 0;
   return (
-    <RoomBackdrop>
+    <RoomBackdrop overlay={reactionLayer}>
       <GameTop room={room} label="Answer reveal" right={<span className="text-sm font-bold text-white/45">Roast Guard {room.settings.roastGuard ? "on" : "off"}</span>} />
       <div className="relative z-10 mx-auto flex min-h-[calc(100vh-90px)] max-w-5xl flex-col justify-center px-5 pb-10 sm:px-8">
         <div className="text-center">
@@ -650,16 +666,17 @@ function RevealScreen({ room, question, isHost, me, leaderboard }: { room: GameR
             </div>
           </div>
         )}
+        <div className="mx-auto mt-5 flex w-full max-w-2xl justify-end">{reactionControls}</div>
         {isHost && <HostBar><span className="text-sm text-white/35">Everyone gets the same answer reveal.</span><button onClick={leaderboard} className="primary">Show leaderboard</button></HostBar>}
       </div>
     </RoomBackdrop>
   );
 }
 
-function Leaderboard({ room, quizLength, isHost, next, end }: { room: GameRoom; quizLength: number; isHost: boolean; next: () => void; end: () => void }) {
+function Leaderboard({ room, quizLength, isHost, next, end, reactionControls, reactionLayer }: { room: GameRoom; quizLength: number; isHost: boolean; next: () => void; end: () => void; reactionControls: React.ReactNode; reactionLayer: React.ReactNode }) {
   const ranked = sortPlayers(room.players);
   return (
-    <RoomBackdrop>
+    <RoomBackdrop overlay={reactionLayer}>
       <GameTop room={room} label="Live standings" />
       <div className="relative z-10 mx-auto max-w-4xl px-5 pb-10 sm:px-8">
         <div className="text-center">
@@ -683,6 +700,7 @@ function Leaderboard({ room, quizLength, isHost, next, end }: { room: GameRoom; 
             </div>
           ))}
         </div>
+        <div className="mt-5 flex justify-end">{reactionControls}</div>
         {isHost ? <HostBar><button onClick={end}>End game</button><button onClick={next} className="primary">{room.currentQuestion >= quizLength - 1 ? "Final results" : "Next question"}</button></HostBar> : <p className="mt-6 text-center text-sm font-bold text-white/35">Catch your breath. The host has the next move.</p>}
       </div>
     </RoomBackdrop>

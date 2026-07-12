@@ -1,0 +1,33 @@
+.gate{position:fixed;z-index:10000;inset:0;overflow:hidden;overscroll-behavior:none}
+:global(html[data-room-intro="complete"]) .gate{display:none}
+:global(html:has([data-room-ignition])),:global(body:has([data-room-ignition])){height:100%;overflow:hidden!important;overscroll-behavior:none}
+.screen{position:fixed;inset:0;display:grid;min-width:0;place-items:center;padding:24px;overflow:hidden;color:#f8f4ef;background:#050609;isolation:isolate}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.018) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.018) 1px,transparent 1px);background-size:48px 48px;mask-image:radial-gradient(circle at 50% 48%,black 0 28%,transparent 72%);opacity:.72}
+.light{position:absolute;left:50%;top:49%;width:min(72vw,720px);height:min(48vw,430px);border-radius:50%;background:radial-gradient(circle,rgba(255,94,30,.17),rgba(255,94,30,.045) 42%,transparent 72%);filter:blur(28px);transform:translate(-50%,-50%);pointer-events:none}
+.stage{position:relative;z-index:2;width:min(100%,600px);min-height:420px;padding:28px 32px 30px;border-top:1px solid rgba(255,123,64,.5);border-bottom:1px solid rgba(255,255,255,.11);background:linear-gradient(135deg,rgba(18,19,23,.96),rgba(8,9,12,.98));box-shadow:0 34px 110px rgba(0,0,0,.48);isolation:isolate}
+.stage::before{content:"";position:absolute;inset:0;background:linear-gradient(115deg,rgba(255,107,53,.035),transparent 40%);pointer-events:none}
+.ignitionHeader{position:relative;z-index:2;display:grid;grid-template-columns:48px 1fr auto;align-items:center;gap:13px;padding-bottom:19px;border-bottom:1px solid rgba(255,255,255,.09)}
+.ignitionMark{position:relative;display:grid;width:44px;height:44px;place-items:center;border:1px solid rgba(255,128,65,.42);color:#ff8a4f;background:rgba(255,107,53,.08)}
+.ignitionMark svg{filter:drop-shadow(0 0 8px rgba(255,100,40,.34))}
+.ignitionMark i{position:absolute;left:50%;top:50%;width:5px;height:5px;border-radius:50%;background:#ffd079;box-shadow:0 0 8px #ff812e,0 0 16px rgba(255,92,26,.7);animation:emberCircuit .44s cubic-bezier(.22,1,.36,1) both}
+.ignitionHeader small,.ignitionHeader strong{display:block}.ignitionHeader small{color:#706b72;font:750 8px var(--font-mono-local);letter-spacing:.14em}.ignitionHeader strong{margin-top:5px;color:#f4eee9;font:900 12px var(--font-mono-local);letter-spacing:.08em}.ignitionHeader>b{color:#ff9866;font:800 9px var(--font-mono-local);letter-spacing:.1em}
+.statusModule{position:relative;z-index:2;margin-top:18px;border-block:1px solid rgba(255,255,255,.075)}
+.statusRow,.statusRowReady{display:grid;grid-template-columns:32px 1fr 8px 24px;min-height:52px;align-items:center;gap:10px;border-bottom:1px solid rgba(255,255,255,.065);color:#817c84;transition:color .18s ease,background .18s ease}
+.statusRow:last-child,.statusRowReady:last-child{border-bottom:0}.statusRow svg,.statusRowReady>svg{color:#5f5a62}.statusRow span,.statusRowReady>span{font-size:12px;font-weight:720}.statusRow>i,.statusRowReady>i{width:6px;height:6px;border-radius:50%;background:#514d55}.statusRow>b,.statusRowReady>b{display:grid;width:22px;height:22px;place-items:center;color:#050b09;background:#57dfbd}
+.statusRowReady{color:#e4dfe4;background:linear-gradient(90deg,rgba(255,255,255,.02),transparent)}.statusRowReady>svg{color:#ff8d55}.statusRowReady>i{background:#57dfbd;box-shadow:0 0 0 4px rgba(87,223,189,.075),0 0 10px rgba(87,223,189,.48)}
+.brandReveal{position:relative;z-index:3;display:grid;grid-template-columns:minmax(190px,.8fr) minmax(0,1.2fr);align-items:center;gap:22px;margin-top:22px;padding-top:20px}
+.logoMask{position:relative;display:grid;place-items:center;min-width:0;overflow:hidden}
+.logoMask img{display:block;width:100%;max-width:260px;height:auto;object-fit:contain;filter:drop-shadow(0 12px 20px rgba(0,0,0,.4))}
+.logoSweep{position:absolute;top:15%;bottom:15%;width:28%;background:linear-gradient(90deg,transparent,rgba(255,222,174,.58),transparent);filter:blur(1px);transform:skewX(-16deg) translateX(-420%);animation:logoLightSweep .48s cubic-bezier(.22,1,.36,1) .68s both;pointer-events:none}
+.fact{min-width:0;padding-left:20px;border-left:1px solid rgba(255,117,55,.36)}
+.fact small{color:#ff9460;font:800 8px var(--font-mono-local);letter-spacing:.14em}.fact p{max-width:270px;margin:8px 0 0;color:#c1bbc2;font-size:13px;line-height:1.55}
+.mascotPeek{position:absolute;z-index:1;right:-90px;bottom:-44px;width:176px;pointer-events:none}.mascotPeek img{display:block;width:100%;height:auto;filter:drop-shadow(0 18px 22px rgba(0,0,0,.5));opacity:.62}
+.exitSweep{position:absolute;z-index:8;left:0;top:50%;width:100%;height:2px;background:linear-gradient(90deg,transparent,#ff6b35 32%,#ffd090 50%,#ff6b35 68%,transparent);box-shadow:0 0 16px rgba(255,105,42,.72),0 0 48px rgba(255,87,24,.24);pointer-events:none}
+
+@keyframes emberCircuit{0%{opacity:0;transform:translate(-24px,15px) scale(.6)}22%{opacity:1}60%{transform:translate(17px,-18px) scale(1)}100%{opacity:0;transform:translate(24px,15px) scale(.65)}}
+@keyframes logoLightSweep{0%{opacity:0;transform:skewX(-16deg) translateX(-420%)}20%{opacity:1}100%{opacity:0;transform:skewX(-16deg) translateX(420%)}}
+
+@media(max-width:700px){.screen{padding:18px}.stage{width:min(100%,560px);min-height:0;padding:25px 26px 27px}.mascotPeek{right:-72px;bottom:-38px;width:150px;opacity:.48}.brandReveal{gap:16px}.fact{padding-left:16px}}
+@media(max-width:520px){.screen{padding:16px}.grid{background-size:38px 38px}.light{width:92vw;height:62vw;filter:blur(22px)}.stage{padding:22px 18px 23px}.ignitionHeader{grid-template-columns:42px 1fr auto;gap:10px}.ignitionMark{width:40px;height:40px}.ignitionHeader strong{font-size:10px}.statusRow,.statusRowReady{grid-template-columns:28px 1fr 8px 22px;min-height:50px}.statusRow span,.statusRowReady>span{font-size:11px}.brandReveal{grid-template-columns:1fr;gap:12px;margin-top:16px;padding-top:15px;text-align:center}.logoMask img{max-width:230px}.fact{padding:12px 0 0;border-left:0;border-top:1px solid rgba(255,117,55,.24)}.fact p{max-width:300px;margin-inline:auto;font-size:12px}.mascotPeek{display:none}}
+@media(max-width:370px){.screen{padding:14px}.stage{padding-inline:15px}.ignitionHeader>b{display:none}.ignitionHeader{grid-template-columns:40px 1fr}.statusRow,.statusRowReady{gap:7px}.logoMask img{max-width:205px}}
+@media(prefers-reduced-motion:reduce){.ignitionMark i,.logoSweep{display:none}.mascotPeek{display:none}.statusRow,.statusRowReady{transition:none}}

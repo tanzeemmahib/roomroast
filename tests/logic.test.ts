@@ -4,10 +4,11 @@ import test from "node:test";
 import { HERO_PREVIEW_CARD_IDS, HOME_CTA_ROUTES } from "../lib/home-contract";
 import {
   INTRO_MAX_VISUAL_DURATION_MS,
+  getIntroFactIndex,
   hasCompletedIntro,
-  introProgressTarget,
   markIntroComplete,
   shouldFinishIntro,
+  shouldReplayIntro,
 } from "../lib/loading";
 import { LANDING_DEMO_CODE, normalizeRoomCode, validateRoomCode } from "../lib/room-code";
 import { isSupabasePublicKey, isValidSupabaseConfig } from "../lib/supabase-config";
@@ -71,13 +72,21 @@ test("theme and intro storage helpers survive unavailable storage", () => {
 });
 
 test("loading completion has a real bounded fallback", () => {
-  assert.equal(shouldFinishIntro({ elapsedMs: 799, assetsReady: true }), false);
-  assert.equal(shouldFinishIntro({ elapsedMs: 800, assetsReady: true }), true);
-  assert.equal(shouldFinishIntro({ elapsedMs: 1599, assetsReady: false }), false);
-  assert.equal(shouldFinishIntro({ elapsedMs: 1600, assetsReady: false }), true);
-  assert.equal(INTRO_MAX_VISUAL_DURATION_MS <= 2200, true);
-  assert.equal(introProgressTarget(-100), 18);
-  assert.equal(introProgressTarget(5000), 94);
+  assert.equal(shouldFinishIntro({ elapsedMs: 899, assetsReady: true }), false);
+  assert.equal(shouldFinishIntro({ elapsedMs: 900, assetsReady: true }), true);
+  assert.equal(shouldFinishIntro({ elapsedMs: 2099, assetsReady: false }), false);
+  assert.equal(shouldFinishIntro({ elapsedMs: 2100, assetsReady: false }), true);
+  assert.equal(INTRO_MAX_VISUAL_DURATION_MS <= 3500, true);
+});
+
+test("loading fact and replay controls are deterministic", () => {
+  const storage = memoryStorage();
+  const first = getIntroFactIndex(storage, 5, "2026-07-11");
+  const second = getIntroFactIndex(storage, 5, "2030-01-01");
+  assert.equal(first, second);
+  assert.equal(first >= 0 && first < 5, true);
+  assert.equal(shouldReplayIntro("?replayIntro=1", true), true);
+  assert.equal(shouldReplayIntro("?replayIntro=1", false), false);
 });
 
 test("intro completion persists when storage is available", () => {

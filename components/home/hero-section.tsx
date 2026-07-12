@@ -1,59 +1,33 @@
-"use client";
-
 import Link from "next/link";
-import { HOME_CTA_ROUTES } from "@/lib/home-contract";
-import { HeroVisual } from "@/components/home/hero-visual";
 import { Icons } from "@/components/ui/icons";
-import styles from "@/components/home/hero.module.css";
-
-const trustSignals = ["No downloads", "One room code", "School-safe roasts"] as const;
+import { HOME_CTA_ROUTES } from "@/lib/home-contract";
+import { HeroVisual } from "./hero-visual";
+import styles from "./homepage.module.css";
 
 export function HeroSection() {
   return (
-    <section className={styles.heroSection} aria-labelledby="roomroast-hero-title">
+    <section className={styles.hero} aria-labelledby="roomroast-hero-title">
       <div className={styles.heroCopy}>
-        <span className={styles.eyebrow}>
-          <span className={styles.liveDot} aria-hidden="true" />
-          Party quiz arena
-        </span>
-
-        <h1 id="roomroast-hero-title" className={styles.heroTitle}>
-          <span className={styles.titleLine}>QUIZ HARD.</span>
-          <span className={styles.titleLine}><span className={styles.roastWord}>ROAST</span> SMART.</span>
-        </h1>
-
-        <p className={styles.heroDescription}>
-          Pick a quiz. Invite the room. Let the scoreboard get personal—with school-safe roasts built in.
+        <span className={styles.eyebrow}><Icons.Sparkles size={14} /> The social game with bite</span>
+        <h1 id="roomroast-hero-title">Know your friends.<br /><em>Roast them better.</em></h1>
+        <p>
+          RoomRoast turns your group chat into a live party game of quick questions,
+          anonymous answers, voting, and beautifully timed friendly fire.
         </p>
-
-        <div className={styles.heroActions}>
-          <Link href={HOME_CTA_ROUTES.host} className={`${styles.heroButton} ${styles.primaryButton}`}>
-            <Icons.Flame size={19} />
-            Host a game
-            <Icons.ArrowRight size={18} className={styles.buttonArrow} />
+        <div className={styles.buttonRow}>
+          <Link className={`${styles.button} ${styles.buttonPrimary}`} href={HOME_CTA_ROUTES.host}>
+            Host a game <Icons.ArrowRight size={18} />
           </Link>
-          <Link href={HOME_CTA_ROUTES.join} className={`${styles.heroButton} ${styles.secondaryButton}`}>
-            <Icons.Scan size={19} />
-            Join with code
+          <Link className={`${styles.button} ${styles.buttonSecondary}`} href={HOME_CTA_ROUTES.join}>
+            Join with a code
           </Link>
         </div>
-
-        <Link href={`${HOME_CTA_ROUTES.join}?code=RR-482`} className={styles.demoCode} aria-label="Try demo room code RR-482">
-          <span>Try demo code</span>
-          <b>RR-482</b>
-          <Icons.ArrowRight size={14} />
-        </Link>
-
-        <div className={styles.trustRow} aria-label="RoomRoast highlights">
-          {trustSignals.map((signal) => (
-            <span key={signal}>
-              <Icons.Check size={14} />
-              {signal}
-            </span>
-          ))}
+        <div className={styles.heroNote}>
+          <span><Icons.Check size={14} /> Browser-based</span>
+          <span><Icons.Check size={14} /> No download</span>
+          <span><Icons.Check size={14} /> Built for groups</span>
         </div>
       </div>
-
       <HeroVisual />
     </section>
   );

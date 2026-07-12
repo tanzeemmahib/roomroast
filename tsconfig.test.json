@@ -15,6 +15,9 @@
     "tests/**/*.test.ts",
     "lib/home-contract.ts",
     "lib/loading.ts",
+    "lib/reactions/reaction-config.ts",
+    "lib/reactions/reaction-types.ts",
+    "lib/reactions/reaction-validation.ts",
     "lib/room-code.ts",
     "lib/supabase-config.ts",
     "lib/theme.ts"

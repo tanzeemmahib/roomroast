@@ -307,3 +307,55 @@ export function subscribeRoom(code: string, callback: (room: GameRoom | null) =>
     channel?.close();
   };
 }
+
+const TRANSIENT_ROOM_EVENT = "roomroast:transient-room-event";
+
+type TransientRoomEventEnvelope = {
+  type: "transient-room-event";
+  code: string;
+  eventType: string;
+  payload: unknown;
+};
+
+/**
+ * Sends a non-persistent event over the room's existing same-browser channel.
+ * This intentionally does not write to localStorage, so events are not replayed.
+ */
+export function broadcastTransientRoomEvent(code: string, eventType: string, payload: unknown) {
+  const envelope: TransientRoomEventEnvelope = {
+    type: "transient-room-event",
+    code: normalizeRoomCode(code),
+    eventType,
+    payload,
+  };
+  if (typeof BroadcastChannel !== "undefined") {
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.postMessage(envelope);
+    channel.close();
+  }
+  window.dispatchEvent(new CustomEvent(TRANSIENT_ROOM_EVENT, { detail: envelope }));
+}
+
+export function subscribeTransientRoomEvent(
+  code: string,
+  eventType: string,
+  callback: (payload: unknown) => void,
+) {
+  const normalized = normalizeRoomCode(code);
+  const accept = (value: unknown) => {
+    const envelope = value as Partial<TransientRoomEventEnvelope> | null;
+    if (
+      envelope?.type === "transient-room-event" &&
+      normalizeRoomCode(String(envelope.code ?? "")) === normalized &&
+      envelope.eventType === eventType
+    ) callback(envelope.payload);
+  };
+  const onLocal = (event: Event) => accept((event as CustomEvent<TransientRoomEventEnvelope>).detail);
+  const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
+  if (channel) channel.onmessage = (event) => accept(event.data);
+  window.addEventListener(TRANSIENT_ROOM_EVENT, onLocal);
+  return () => {
+    window.removeEventListener(TRANSIENT_ROOM_EVENT, onLocal);
+    channel?.close();
+  };
+}

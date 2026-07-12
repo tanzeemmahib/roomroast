@@ -1,0 +1,50 @@
+.homeNav {
+  position: sticky;
+  z-index: 40;
+  top: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: 100%;
+  min-height: 4.75rem;
+  margin: 0;
+  padding: 0 max(20px, calc((100vw - 1240px) / 2));
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: rgba(9, 9, 11, 0.62);
+  box-shadow: none;
+  backdrop-filter: blur(10px);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.homeNav::after { display: none; }
+.scrolled { border-bottom-color: rgba(255, 255, 255, 0.09); background: rgba(9, 9, 11, 0.9); }
+.homeNav :global(.brand) { min-width: 0; }
+.homeNav :global(.logo-art) { width: 9.75rem; height: 3.3rem; }
+.homeNav :global(.navbar-menu) { display: flex; align-items: center; justify-content: center; gap: 0.2rem; min-width: 0; }
+.homeNav :global(.navbar-menu a) { display: inline-flex; min-height: 2.75rem; align-items: center; gap: 0.45rem; padding: 0 0.75rem; border-radius: 0.7rem; color: #aaa6a1; font-size: 0.78rem; font-weight: 750; white-space: nowrap; }
+.homeNav :global(.navbar-menu a:hover),.homeNav :global(.navbar-menu a.active) { color: #f7f3ed; background: rgba(255, 255, 255, 0.06); }
+.homeNav :global(.navbar-actions) { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
+.homeNav :global(.icon-button) { width: 2.75rem; height: 2.75rem; border-radius: 0.75rem; }
+.homeNav :global(.auth-nav-actions) { display: flex; align-items: center; gap: 0.3rem; }
+.homeNav :global(.auth-nav-link) { min-height: 2.75rem; padding-inline: 0.9rem; border-radius: 0.75rem; }
+.homeNav :global(.navbar-mobile-trigger) { display: none; }
+.homeNav :global(.navbar-mobile-panel) { position: absolute; z-index: 2; top: calc(100% + 0.5rem); right: max(20px, calc((100vw - 1240px) / 2)); display: grid; width: min(21rem, calc(100vw - 40px)); max-height: calc(100dvh - 6.5rem); overflow-y: auto; gap: 0.25rem; padding: 0.65rem; border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 1rem; background: rgba(18, 18, 20, 0.98); box-shadow: 0 1.25rem 3rem rgba(0, 0, 0, 0.38); }
+.homeNav :global(.navbar-mobile-panel a) { display: flex; min-height: 2.9rem; align-items: center; gap: 0.65rem; padding-inline: 0.8rem; border-radius: 0.7rem; color: #d7d2cc; text-decoration: none; }
+.homeNav :global(.navbar-mobile-panel a:hover),.homeNav :global(.navbar-mobile-panel a:focus-visible) { background: rgba(255, 255, 255, 0.065); }
+.homeNav a:focus-visible,.homeNav button:focus-visible { outline: 3px solid #ffd166; outline-offset: 2px; }
+
+@media(max-width:1120px){
+  .homeNav :global(.navbar-menu) { display: none; }
+  .homeNav :global(.navbar-mobile-trigger) { display: grid; }
+}
+
+@media(max-width:720px){
+  .homeNav { min-height: 4.25rem; padding-inline: 20px; }
+  .homeNav :global(.logo-art) { width: 8.5rem; height: 2.9rem; }
+  .homeNav :global(.auth-nav-actions),.homeNav :global(.navbar-actions>.icon-button:first-child) { display: none; }
+  .homeNav :global(.navbar-mobile-trigger) { display: grid; }
+  .homeNav :global(.navbar-mobile-panel) { right: 20px; }
+}
+
+@media(prefers-reduced-motion:reduce){.homeNav{transition:none}}

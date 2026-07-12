@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { AuthBackground } from "@/components/auth/auth-background";
-import { AuthOrbitVisual } from "@/components/auth/auth-orbit-visual";
+import { AuthWarmupPanel } from "@/components/auth/auth-warmup-panel";
 import { Icons } from "@/components/ui/icons";
 
 export function AuthShell({ children }: { children: ReactNode }) {
@@ -11,8 +11,8 @@ export function AuthShell({ children }: { children: ReactNode }) {
       <AuthBackground />
       <Link href="/" className="auth-home-link"><Icons.ArrowLeft size={17} /> Lobby</Link>
       <div className="auth-layout">
-        <AuthOrbitVisual />
         <section className="auth-form-panel" id="auth-form">{children}</section>
+        <AuthWarmupPanel />
       </div>
     </main>
   );

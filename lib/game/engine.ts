@@ -1,7 +1,6 @@
 "use client";
 
 import { calculateScore, wildTwistFor } from "@/lib/game";
-import { createReactionEvent, type ReactionEvent, type ReactionId } from "@/lib/game/reactions";
 import { createRoom as createStoredRoom, getQuiz, getRoom, joinRoom as joinStoredRoom, updateRoom } from "@/lib/storage";
 import type { GameMode, GameRoom, Player, RoomSettings } from "@/lib/types";
 
@@ -58,10 +57,6 @@ export function applyModeModifier(mode: GameMode, room: GameRoom) {
 
 export function applyWildModifier(room: GameRoom) {
   return wildTwistFor(room.currentQuestion, getQuiz(room.settings.quizId)?.questions.length ?? 1);
-}
-
-export function sendReaction({ reactionId, sequence, playerName }: { reactionId: ReactionId; sequence: number; playerName?: string }): ReactionEvent {
-  return createReactionEvent({ reactionId, sequence, playerName });
 }
 
 export function nextQuestion(code: string) {

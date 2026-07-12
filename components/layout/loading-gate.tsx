@@ -1,127 +1,160 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-
-import { LoadingScreen } from "@/components/layout/loading-screen";
+import { useAuth } from "@/hooks/useAuth";
+import { LoadingScreen, WARM_UP_FACTS } from "@/components/layout/loading-screen";
+import styles from "./loading-screen.module.css";
 import {
   INTRO_EXIT_DELAY_MS,
+  INTRO_HARD_TIMEOUT_MS,
   INTRO_MAX_DURATION_MS,
   INTRO_MIN_DURATION_MS,
+  getIntroFactIndex,
   hasCompletedIntro,
-  introProgressTarget,
   markIntroComplete,
   shouldFinishIntro,
+  shouldReplayIntro,
 } from "@/lib/loading";
 import { ensureLandingDemoRoom } from "@/lib/storage";
 
-const messages = ["Warming up the room", "Loading quiz packs", "Syncing players", "Lighting the roast"];
+type GateStatus = "loading" | "done";
+let introCompletedThisRuntime = false;
 
 export function LoadingGate({ children }: { children: ReactNode }) {
-  const [progress, setProgress] = useState(0);
-  const [messageIndex, setMessageIndex] = useState(0);
-  const [status, setStatus] = useState<"loading" | "done">("loading");
-  const finishedRef = useRef(false);
+  const { loading: authLoading } = useAuth();
   const reducedMotion = Boolean(useReducedMotion());
+  const [completed, setCompleted] = useState<readonly boolean[]>([false, false, false]);
+  const [factIndex, setFactIndex] = useState(0);
+  const [exiting, setExiting] = useState(false);
+  const [status, setStatus] = useState<GateStatus>(() => introCompletedThisRuntime ? "done" : "loading");
+  const authReadyRef = useRef(!authLoading);
+  const visualReadyRef = useRef(false);
+  const runRef = useRef(0);
+
+  useEffect(() => { authReadyRef.current = !authLoading; }, [authLoading]);
+
+  const markVisualReady = useCallback(() => { visualReadyRef.current = true; }, []);
 
   useEffect(() => {
-    ensureLandingDemoRoom();
+    if (status !== "loading") return;
+    document.documentElement.classList.add("room-ignition-active");
+    document.body.classList.add("room-ignition-active");
+    return () => {
+      document.documentElement.classList.remove("room-ignition-active");
+      document.body.classList.remove("room-ignition-active");
+    };
+  }, [status]);
 
-    if (hasCompletedIntro(window.sessionStorage)) {
-      const doneTimer = window.setTimeout(() => setStatus("done"), 0);
-      return () => window.clearTimeout(doneTimer);
+  useEffect(() => {
+    const replay = shouldReplayIntro(window.location.search, true);
+    const slowReplay = replay && new URLSearchParams(window.location.search).get("slowIntro") === "1";
+    if (replay) document.documentElement.removeAttribute("data-room-intro");
+    ensureLandingDemoRoom();
+    const factTimer = window.setTimeout(() => {
+      setFactIndex(getIntroFactIndex(window.sessionStorage, WARM_UP_FACTS.length));
+    }, 0);
+
+    if (!replay && hasCompletedIntro(window.sessionStorage)) {
+      introCompletedThisRuntime = true;
+      const skipTimer = window.setTimeout(() => setStatus("done"), 0);
+      return () => {
+        window.clearTimeout(factTimer);
+        window.clearTimeout(skipTimer);
+      };
     }
 
+    const run = ++runRef.current;
     let frame = 0;
-    let messageTimer = 0;
     let exitTimer = 0;
-    let forceTimer = 0;
-    let assetReady = document.readyState === "complete";
+    let hardTimer = 0;
     let startTime: number | null = null;
-    let currentProgress = 0;
-    let warned = false;
-    const minDuration = reducedMotion ? 80 : INTRO_MIN_DURATION_MS;
-    const maxDuration = reducedMotion ? 300 : INTRO_MAX_DURATION_MS;
+    let pageLoaded = document.readyState === "complete";
+    let fontsReady = document.fonts?.status === "loaded";
+    let appMounted = false;
+    let finished = false;
+    let localMilestones = [false, false, false];
+    const minDuration = reducedMotion ? 180 : slowReplay ? 1800 : INTRO_MIN_DURATION_MS;
+    const maxDuration = reducedMotion ? 480 : slowReplay ? 2800 : INTRO_MAX_DURATION_MS;
 
-    const markReady = () => {
-      assetReady = true;
+    const isCurrent = () => runRef.current === run;
+    const updateMilestones = (next: boolean[]) => {
+      if (next.every((value, index) => value === localMilestones[index])) return;
+      localMilestones = next;
+      if (isCurrent()) setCompleted(next);
     };
-
+    const markPageLoaded = () => { pageLoaded = true; };
     const finish = () => {
-      if (finishedRef.current) return;
-      finishedRef.current = true;
-      window.clearTimeout(forceTimer);
+      if (finished || !isCurrent()) return;
+      finished = true;
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(hardTimer);
+      updateMilestones([true, true, true]);
       markIntroComplete(window.sessionStorage);
-      setProgress(100);
-      exitTimer = window.setTimeout(() => setStatus("done"), reducedMotion ? 0 : INTRO_EXIT_DELAY_MS);
+      introCompletedThisRuntime = true;
+      setExiting(true);
+      exitTimer = window.setTimeout(() => {
+        if (isCurrent()) setStatus("done");
+      }, reducedMotion ? 20 : INTRO_EXIT_DELAY_MS);
     };
 
-    const animate = (time: number) => {
-      if (finishedRef.current) return;
-      if (startTime === null) startTime = time;
-      const elapsed = time - startTime;
-      const shouldFinish = shouldFinishIntro({
-        elapsedMs: elapsed,
-        assetsReady: assetReady,
-        minDurationMs: minDuration,
-        maxDurationMs: maxDuration,
-      });
+    window.addEventListener("load", markPageLoaded, { once: true });
+    document.fonts?.ready.then(() => { fontsReady = true; }).catch(() => { fontsReady = true; });
 
-      const target = shouldFinish ? 100 : introProgressTarget(elapsed, maxDuration);
-      currentProgress = Math.max(currentProgress, currentProgress + (target - currentProgress) * 0.18);
-      setProgress(currentProgress);
+    frame = window.requestAnimationFrame(() => {
+      appMounted = true;
+      const tick = (time: number) => {
+        if (finished || !isCurrent()) return;
+        if (startTime === null) startTime = time;
+        const elapsed = time - startTime;
+        const packsReady = appMounted && (reducedMotion || elapsed >= 120);
+        const sessionResolved = authReadyRef.current || elapsed >= 680;
+        const visualAssetResolved = visualReadyRef.current || elapsed >= 780;
+        const connectionReady = pageLoaded && sessionResolved && (reducedMotion || elapsed >= 320);
+        const guardReady = connectionReady && fontsReady && visualAssetResolved && (reducedMotion || elapsed >= 520);
+        const nextMilestones = [packsReady, connectionReady, guardReady];
+        updateMilestones(nextMilestones);
 
-      if (shouldFinish) {
-        finish();
-        return;
-      }
+        if (shouldFinishIntro({ elapsedMs: elapsed, assetsReady: nextMilestones.every(Boolean), minDurationMs: minDuration, maxDurationMs: maxDuration })) {
+          finish();
+          return;
+        }
+        frame = window.requestAnimationFrame(tick);
+      };
+      frame = window.requestAnimationFrame(tick);
+    });
 
-      frame = window.requestAnimationFrame(animate);
-    };
-
-    window.addEventListener("load", markReady, { once: true });
-    messageTimer = window.setInterval(() => {
-      setMessageIndex((index) => (index + 1) % messages.length);
-    }, 420);
-    forceTimer = window.setTimeout(() => {
-      if (!assetReady && !warned) {
-        warned = true;
-        console.warn("RoomRoast intro exceeded its load budget; continuing into the app.");
-      }
-      finish();
-    }, maxDuration);
-    frame = window.requestAnimationFrame(animate);
+    hardTimer = window.setTimeout(finish, reducedMotion ? 700 : INTRO_HARD_TIMEOUT_MS);
 
     return () => {
-      window.removeEventListener("load", markReady);
+      if (runRef.current === run) runRef.current += 1;
+      window.removeEventListener("load", markPageLoaded);
       window.cancelAnimationFrame(frame);
-      window.clearInterval(messageTimer);
-      window.clearTimeout(forceTimer);
       window.clearTimeout(exitTimer);
+      window.clearTimeout(hardTimer);
+      window.clearTimeout(factTimer);
     };
   }, [reducedMotion]);
 
   return (
     <>
-      <AnimatePresence mode="wait">
+      <AnimatePresence>
         {status === "loading" && (
           <motion.div
-            key="loading"
-            className="loading-gate"
+            key="room-ignition"
+            className={styles.gate}
+            data-room-ignition="active"
             initial={{ opacity: 1 }}
-            exit={{ opacity: 0, scale: 1.01 }}
-            transition={{ duration: reducedMotion ? 0.01 : 0.28, ease: "easeInOut" }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reducedMotion ? .08 : .36, ease: [0.4, 0, 0.2, 1] }}
           >
-            <LoadingScreen message={messages[messageIndex]} progress={progress} />
+            <LoadingScreen completed={completed} fact={WARM_UP_FACTS[factIndex]} exiting={exiting} onVisualReady={markVisualReady} />
           </motion.div>
         )}
       </AnimatePresence>
 
-      <div
-        aria-hidden={status === "loading" ? true : undefined}
-        style={{ display: "contents", visibility: status === "loading" ? "hidden" : "visible" }}
-      >
+      <div aria-hidden={status === "loading" ? true : undefined} style={{ display: "contents" }}>
         {children}
       </div>
     </>

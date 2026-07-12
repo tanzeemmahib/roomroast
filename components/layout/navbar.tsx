@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icons } from "@/components/ui/icons";
 import { LogoArt } from "@/components/ui/logo-art";
 import { useAuth } from "@/hooks/useAuth";
+import styles from "./navbar.module.css";
 
 const SOUND_KEY = "roomroast:sound-enabled";
 
@@ -17,11 +18,12 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function Navbar({ minimal = false }: { minimal?: boolean }) {
+export function Navbar({ minimal = false, homepage = false }: { minimal?: boolean; homepage?: boolean }) {
   const pathname = usePathname();
   const { user, loading } = useAuth();
   const [sound, setSound] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLElement>(null);
   const links = [
@@ -55,6 +57,14 @@ export function Navbar({ minimal = false }: { minimal?: boolean }) {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [menuOpen]);
 
+  useEffect(() => {
+    if (!homepage) return;
+    const update = () => setScrolled(window.scrollY > 12);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, [homepage]);
+
   function toggleSound() {
     setSound((value) => {
       const next = !value;
@@ -81,7 +91,7 @@ export function Navbar({ minimal = false }: { minimal?: boolean }) {
   }
 
   return (
-    <header className="navbar">
+    <header className={`navbar${homepage ? ` ${styles.homeNav}${scrolled ? ` ${styles.scrolled}` : ""}` : ""}`}>
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <Brand />
       {!minimal && (

@@ -1,0 +1,220 @@
+.controls {
+  position: relative;
+  z-index: 55;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.trigger {
+  position: relative;
+  display: inline-flex;
+  min-width: 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 143, 77, .28);
+  border-radius: 13px;
+  background: rgba(17, 14, 22, .92);
+  padding: 5px 12px 5px 7px;
+  color: rgba(255, 255, 255, .78);
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: inset 0 1px rgba(255, 255, 255, .05), 0 12px 28px rgba(0, 0, 0, .24);
+  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+
+.trigger img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.trigger:hover:not(:disabled) {
+  border-color: rgba(255, 161, 103, .58);
+  background: rgba(255, 112, 67, .12);
+  transform: translateY(-1px);
+}
+
+.trigger:focus-visible,
+.grid button:focus-visible {
+  outline: 3px solid #ffd166;
+  outline-offset: 3px;
+}
+
+.trigger:disabled {
+  cursor: not-allowed;
+  opacity: .48;
+}
+
+.cooldown {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: #ff8f4d;
+  transform-origin: left;
+  animation: cooldownDrain 2s linear forwards;
+}
+
+@keyframes cooldownDrain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.picker {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: min(312px, calc(100vw - 32px));
+  border: 1px solid rgba(255, 142, 74, .28);
+  border-radius: 18px;
+  background: rgba(14, 12, 19, .97);
+  padding: 11px;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .55), inset 0 1px rgba(255, 255, 255, .05);
+  backdrop-filter: blur(18px);
+}
+
+.picker > p {
+  margin: 0 0 8px;
+  color: rgba(255, 255, 255, .48);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.grid button {
+  display: grid;
+  min-width: 0;
+  min-height: 72px;
+  place-items: center;
+  gap: 2px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .04);
+  padding: 5px;
+  color: rgba(255, 255, 255, .7);
+  font-size: 9px;
+  font-weight: 850;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.grid button:hover {
+  border-color: rgba(255, 147, 83, .45);
+  background: rgba(255, 112, 67, .1);
+  transform: translateY(-1px);
+}
+
+.grid button:active { transform: scale(.96); }
+
+.grid img {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+.grid span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overlay {
+  position: fixed;
+  z-index: 50;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.floating {
+  position: absolute;
+  display: grid;
+  width: 138px;
+  justify-items: center;
+  gap: 2px;
+  opacity: 0;
+  animation: reactionFloat 1.5s cubic-bezier(.2, .8, .2, 1) forwards;
+}
+
+.floating img {
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, .4));
+}
+
+.floating span {
+  max-width: 138px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 999px;
+  background: rgba(10, 9, 14, .82);
+  padding: 4px 8px;
+  color: rgba(255, 255, 255, .72);
+  font-size: 10px;
+  font-weight: 850;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot0 { top: 16%; left: 12px; }
+.slot1 { top: 18%; right: 12px; }
+.slot2 { bottom: 13%; left: 12px; }
+.slot3 { right: 12px; bottom: 15%; }
+
+@keyframes reactionFloat {
+  0% { opacity: 0; transform: translateY(8px) scale(.85); }
+  18% { opacity: 1; transform: translateY(0) scale(1.08); }
+  38% { opacity: 1; transform: translateY(-4px) scale(1); }
+  78% { opacity: 1; transform: translateY(-14px) scale(1); }
+  100% { opacity: 0; transform: translateY(-20px) scale(1); }
+}
+
+@media (max-width: 760px) {
+  .controls {
+    position: fixed;
+    right: 16px;
+    bottom: calc(env(safe-area-inset-bottom) + 84px);
+  }
+  .picker {
+    position: fixed;
+    right: 16px;
+    bottom: calc(env(safe-area-inset-bottom) + 142px);
+    left: 16px;
+    width: auto;
+    max-height: min(56vh, 360px);
+  }
+  .grid button { min-height: 64px; }
+  .grid img { width: 43px; height: 43px; }
+  .floating { width: 108px; }
+  .floating img { width: 60px; height: 60px; }
+  .floating span { max-width: 108px; font-size: 9px; }
+  .slot0 { top: 13%; left: 4px; }
+  .slot1 { top: 13%; right: 4px; }
+  .slot2 { top: 42%; bottom: auto; left: 4px; }
+  .slot3 { top: 42%; right: 4px; bottom: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger,
+  .grid button { transition: none; }
+  .trigger:hover:not(:disabled),
+  .grid button:hover { transform: none; }
+  .cooldown { animation: none; }
+  .floating { animation: reactionFade 600ms ease-out forwards; }
+}
+
+@keyframes reactionFade {
+  0%, 100% { opacity: 0; }
+  20%, 75% { opacity: 1; }
+}
