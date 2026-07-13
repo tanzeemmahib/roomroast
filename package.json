@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit --incremental false",
-    "test": "tsc -p tsconfig.test.json && node --test .test-build/tests/logic.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test \".test-build/tests/*.test.js\""
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.2",

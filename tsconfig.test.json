@@ -7,6 +7,10 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./*"]
+    },
     "rootDir": ".",
     "outDir": ".test-build",
     "types": ["node"]
@@ -15,11 +19,14 @@
     "tests/**/*.test.ts",
     "lib/home-contract.ts",
     "lib/loading.ts",
+    "lib/multiplayer/contracts.ts",
+    "lib/multiplayer/public-question-types.ts",
     "lib/reactions/reaction-config.ts",
     "lib/reactions/reaction-types.ts",
     "lib/reactions/reaction-validation.ts",
     "lib/room-code.ts",
     "lib/supabase-config.ts",
+    "lib/supabase/multiplayer-client.ts",
     "lib/theme.ts"
   ]
 }
