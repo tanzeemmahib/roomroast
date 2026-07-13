@@ -45,6 +45,8 @@ export type ParticipantReadableRoom = Pick<
   | "pausedRemainingMs"
   | "resultSaved"
 > & {
+  quizId: string;
+  quizTitle: string;
   phase: RoomPhase;
   settings: RoomSettings;
   players: Player[];

@@ -1,7 +1,13 @@
 import { LANDING_DEMO_CODE, normalizeRoomCode } from "../room-code";
-import type { GameRoom, Quiz, RoomPhase, RoomSettings } from "../types";
+import type { GameRoom, RoomPhase } from "../types";
 import type { GameReactionEvent, ReactionId } from "../reactions/reaction-types";
 import type { ParticipantReadableRoom } from "./public-question-types";
+import type {
+  CreateRoomRpcInput,
+  JoinRoomRpcInput,
+  LookupRoomRpcResponse,
+  ReconnectPlayerRpcInput,
+} from "./rpc-types";
 
 export type RoomTransportKind = "local-demo" | "supabase";
 export type MultiplayerConnectionState = "connecting" | "live" | "reconnecting" | "offline" | "error";
@@ -52,22 +58,13 @@ export function roomTransportKindFor({ code, explicitlyLocalDemo = false }: Loca
 export interface MultiplayerTransport {
   readonly kind: RoomTransportKind;
 
-  createRoom(input: {
-    settings: RoomSettings;
-    quiz: Quiz;
-    hostClientSessionId: string;
-  }): Promise<MultiplayerRoomSession>;
+  createRoom(input: CreateRoomRpcInput): Promise<MultiplayerRoomSession>;
 
-  lookupRoom(code: string): Promise<{ code: string; status: string; joinable: boolean } | null>;
+  lookupRoom(code: string): Promise<LookupRoomRpcResponse | null>;
 
-  joinRoom(input: {
-    code: string;
-    clientSessionId: string;
-    nickname: string;
-    avatarId: string;
-  }): Promise<MultiplayerRoomSession>;
+  joinRoom(input: JoinRoomRpcInput): Promise<MultiplayerRoomSession>;
 
-  reconnectPlayer(input: { code: string; clientSessionId: string }): Promise<MultiplayerRoomSession | null>;
+  reconnectPlayer(input: ReconnectPlayerRpcInput): Promise<MultiplayerRoomSession | null>;
 
   subscribeToRoom(input: {
     code: string;

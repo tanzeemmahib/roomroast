@@ -4,13 +4,14 @@
 -- Gameplay mutation RPCs are documented at the end and deferred until their
 -- complete atomic behavior and scoring parity can be reviewed.
 
-create extension if not exists pgcrypto;
-
 create table public.roomroast_rooms (
   id uuid primary key default gen_random_uuid(),
   code text not null unique,
   host_auth_user_id uuid not null references auth.users(id) on delete restrict,
+  create_request_id uuid not null,
   host_client_session_id text not null,
+  quiz_id text not null,
+  quiz_title text not null,
   status text not null default 'open'
     check (status in ('open', 'in_progress', 'completed', 'closed')),
   phase text not null default 'lobby'
@@ -31,6 +32,7 @@ create table public.roomroast_rooms (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint roomroast_rooms_code_format check (code ~ '^[A-HJ-NP-Z2-9]{6}$'),
+  constraint roomroast_rooms_create_request_key unique (host_auth_user_id, create_request_id),
   constraint roomroast_rooms_settings_no_answer_key check (
     not (settings ?| array['quiz', 'questions', 'answers', 'answerKey', 'answer_key', 'correctIndex', 'correct_index'])
   )
@@ -145,17 +147,11 @@ create index roomroast_reactions_player_created_at_idx
   on public.roomroast_reactions(player_id, created_at desc);
 
 alter table public.roomroast_rooms enable row level security;
-alter table public.roomroast_rooms force row level security;
 alter table public.roomroast_players enable row level security;
-alter table public.roomroast_players force row level security;
 alter table public.roomroast_public_questions enable row level security;
-alter table public.roomroast_public_questions force row level security;
 alter table public.roomroast_private_questions enable row level security;
-alter table public.roomroast_private_questions force row level security;
 alter table public.roomroast_answers enable row level security;
-alter table public.roomroast_answers force row level security;
 alter table public.roomroast_reactions enable row level security;
-alter table public.roomroast_reactions force row level security;
 
 revoke all privileges on table public.roomroast_rooms from anon, authenticated;
 revoke all privileges on table public.roomroast_players from anon, authenticated;
@@ -263,14 +259,11 @@ create policy roomroast_public_questions_current_read
 
 -- Deliberately no participant SELECT policy exists for private questions.
 
-create policy roomroast_answers_owner_or_host_read
+create policy roomroast_answers_owner_read
   on public.roomroast_answers
   for select
   to authenticated
-  using (
-    public.roomroast_is_room_host(room_id)
-    or public.roomroast_owns_player(player_id)
-  );
+  using (public.roomroast_owns_player(player_id));
 
 create policy roomroast_reactions_participant_read
   on public.roomroast_reactions
@@ -319,7 +312,7 @@ as $$
     on private_question.room_id = room.id
    and private_question.question_index = p_question_index
   where auth.uid() is not null
-    and room.code = upper(p_room_code)
+    and room.code = upper(pg_catalog.regexp_replace(coalesce(p_room_code, ''), '[[:space:]-]', '', 'g'))
     and room.phase = 'reveal'
     and room.current_question = p_question_index
     and (
@@ -334,15 +327,30 @@ grant execute on function public.roomroast_get_revealed_question(text, integer) 
 -- Only participant-safe, frequently changing tables are published. Private
 -- questions, public answer choices, and submitted answers are intentionally
 -- excluded from Realtime payloads.
-alter publication supabase_realtime add table public.roomroast_rooms;
-alter publication supabase_realtime add table public.roomroast_players;
-alter publication supabase_realtime add table public.roomroast_reactions;
+do $$
+begin
+  if not exists (
+    select 1 from pg_catalog.pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'roomroast_rooms'
+  ) then
+    alter publication supabase_realtime add table public.roomroast_rooms;
+  end if;
+  if not exists (
+    select 1 from pg_catalog.pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'roomroast_players'
+  ) then
+    alter publication supabase_realtime add table public.roomroast_players;
+  end if;
+  if not exists (
+    select 1 from pg_catalog.pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'roomroast_reactions'
+  ) then
+    alter publication supabase_realtime add table public.roomroast_reactions;
+  end if;
+end;
+$$;
 
--- Deferred Checkpoint 2 RPC contracts (not created here):
--- roomroast_create_room(settings jsonb, public_questions jsonb, private_questions jsonb, host_client_session_id text)
--- roomroast_lookup_room(room_code text)
--- roomroast_join_room(room_code text, client_session_id text, display_name text, avatar_id text)
--- roomroast_reconnect_player(room_code text, client_session_id text)
+-- Deferred gameplay RPC contracts (not created here):
 -- roomroast_start_game(room_code text, expected_phase text)
 -- roomroast_submit_answer(room_code text, player_id uuid, question_index integer, choice_index integer)
 -- roomroast_finalize_round(room_code text, expected_question_index integer, reason text)
@@ -350,4 +358,3 @@ alter publication supabase_realtime add table public.roomroast_reactions;
 -- roomroast_send_reaction(room_code text, question_index integer, reaction_id text)
 -- roomroast_leave_room(room_code text, player_id uuid)
 -- roomroast_update_connection(room_code text, connection_state text)
-
