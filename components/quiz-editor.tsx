@@ -41,6 +41,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
   const [questionCount, setQuestionCount] = useState(5);
   const [tone, setTone] = useState<AIQuizTone>("Spicy");
   const [generating, setGenerating] = useState(false);
+  const generatingRef = useRef(false);
   const generationController = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -54,7 +55,12 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     return () => window.clearTimeout(timer);
   }, [quizId]);
 
-  useEffect(() => () => generationController.current?.abort(), []);
+  useEffect(() => () => {
+    generatingRef.current = false;
+    const controller = generationController.current;
+    generationController.current = null;
+    controller?.abort();
+  }, []);
 
   function updateQuestion(index: number, patch: Partial<QuizQuestion>) {
     setQuiz((current) => ({
@@ -79,13 +85,14 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
 
   async function generateDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (generating) return;
+    if (generatingRef.current) return;
     setError("");
     setGeneratedNotice("");
     if (topic.trim().length < 2) {
       setError("Give the generator a real topic first.");
       return;
     }
+    generatingRef.current = true;
     setGenerating(true);
     const controller = new AbortController();
     generationController.current = controller;
@@ -98,6 +105,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
         body: JSON.stringify({ topic, difficulty: generatorDifficulty, questionCount, tone }),
       });
       const result = await response.json() as AIQuizGenerationResponse;
+      if (generationController.current !== controller) return;
       if (!result.ok) {
         setError(generationErrorMessages[result.error.code] || "Quiz generation is temporarily unavailable. Please try again.");
         return;
@@ -126,12 +134,16 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
         ? "Development mock draft generated. Review it, tweak anything, then save."
         : "AI draft generated. Review every fact, tweak anything, then save.");
     } catch (requestError) {
+      if (generationController.current !== controller) return;
       setError(requestError instanceof DOMException && requestError.name === "AbortError"
         ? "Generation canceled. You can retry whenever you are ready."
         : "Quiz generation is temporarily unavailable. Please try again.");
     } finally {
-      if (generationController.current === controller) generationController.current = null;
-      setGenerating(false);
+      if (generationController.current === controller) {
+        generationController.current = null;
+        generatingRef.current = false;
+        setGenerating(false);
+      }
     }
   }
 
@@ -189,7 +201,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
         )}
 
         {builderMode === "ai" && !quizId && (
-          <form onSubmit={generateDraft} className="glass mt-8 rounded-[2rem] p-5 sm:p-8">
+          <form onSubmit={generateDraft} aria-busy={generating} className="glass mt-8 rounded-[2rem] p-5 sm:p-8">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <FieldLabel>AI quiz generator</FieldLabel>
@@ -227,6 +239,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
             <button disabled={generating} className="glow-button focus-ring mt-7 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-violet-400 font-black text-black disabled:cursor-wait disabled:opacity-60">
               {generating ? "Generating draft..." : "Generate editable draft"}
             </button>
+            <span className="sr-only" role="status">{generating ? "Generating quiz draft." : ""}</span>
             {generating && (
               <button type="button" onClick={() => generationController.current?.abort()} className="focus-ring mt-3 min-h-11 w-full rounded-xl text-sm font-bold text-white/50 transition hover:bg-white/5 hover:text-white">
                 Cancel generation

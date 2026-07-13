@@ -23,6 +23,7 @@ type RuntimeEnvironment = {
   OPENAI_QUIZ_MODEL?: string;
   AI_QUIZ_MOCK_FALLBACK?: string;
   NODE_ENV?: string;
+  VERCEL?: string;
 };
 
 type HandlerDependencies = {
@@ -33,6 +34,8 @@ type HandlerDependencies = {
 };
 
 const defaultLimiter = new InMemoryQuizGenerationRateLimiter();
+const DEFAULT_QUIZ_MODEL = "gpt-5.6-terra";
+const SUPPORTED_QUIZ_MODELS = new Set([DEFAULT_QUIZ_MODEL]);
 
 function responseHeaders(extra?: HeadersInit) {
   return {
@@ -71,7 +74,7 @@ function errorResponse(
 
 function providerErrorResponse(error: QuizProviderError) {
   if (error.kind === "rate_limit") {
-    return errorResponse(429, "AI_QUIZ_RATE_LIMITED", "Quiz generation is busy right now. Wait a moment and try again.", true);
+    return errorResponse(429, "AI_QUIZ_RATE_LIMITED", "Quiz generation is busy right now. Wait a moment and try again.", true, 30);
   }
   if (error.kind === "timeout") {
     return errorResponse(504, "AI_QUIZ_TIMEOUT", "Quiz generation took too long. Please try again.", true);
@@ -83,6 +86,33 @@ function providerErrorResponse(error: QuizProviderError) {
     return errorResponse(422, "AI_QUIZ_INVALID_OUTPUT", "The generated draft could not be validated. Try a clearer topic.", true);
   }
   return errorResponse(502, "AI_QUIZ_PROVIDER_ERROR", "Quiz generation is temporarily unavailable. Please try again.", true);
+}
+
+async function readBoundedRequestBody(request: Request) {
+  if (!request.body) return { ok: true as const, text: "" };
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let byteLength = 0;
+  let text = "";
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      byteLength += chunk.value.byteLength;
+      if (byteLength > AI_QUIZ_REQUEST_LIMITS.bodyBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false as const, tooLarge: true as const };
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    text += decoder.decode();
+    return { ok: true as const, text };
+  } catch {
+    return { ok: false as const, tooLarge: false as const };
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function explicitDevelopmentFallbackEnabled(env: RuntimeEnvironment) {
@@ -114,11 +144,12 @@ export async function handleAIQuizGenerationRequest(request: Request, dependenci
 
   let body: unknown;
   try {
-    const text = await request.text();
-    if (new TextEncoder().encode(text).byteLength > AI_QUIZ_REQUEST_LIMITS.bodyBytes) {
+    const bodyResult = await readBoundedRequestBody(request);
+    if (!bodyResult.ok && bodyResult.tooLarge) {
       return errorResponse(413, "AI_QUIZ_INVALID_REQUEST", "The quiz request is too large.", false);
     }
-    body = JSON.parse(text) as unknown;
+    if (!bodyResult.ok) throw new Error("Invalid request body.");
+    body = JSON.parse(bodyResult.text) as unknown;
   } catch {
     if (request.signal.aborted) return errorResponse(499, "AI_QUIZ_ABORTED", "Quiz generation was canceled.", true);
     return errorResponse(400, "AI_QUIZ_INVALID_REQUEST", "The request body is not valid JSON.", false);
@@ -127,8 +158,12 @@ export async function handleAIQuizGenerationRequest(request: Request, dependenci
   const validation = validateAIQuizGenerationRequest(body);
   if (!validation.ok) return errorResponse(400, "AI_QUIZ_INVALID_REQUEST", validation.message, false);
 
+  const env = dependencies.env ?? process.env;
+  if (env.NODE_ENV === "production" && env.VERCEL !== "1") {
+    return errorResponse(503, "AI_QUIZ_CONFIGURATION", "AI quiz rate limiting is not configured for this deployment.", false);
+  }
   const limiter = dependencies.limiter ?? defaultLimiter;
-  const rateLimit = limiter.consume(rateLimitKeyForRequest(request));
+  const rateLimit = limiter.consume(rateLimitKeyForRequest(request, env.VERCEL === "1"));
   if (!rateLimit.allowed) {
     return errorResponse(
       429,
@@ -139,7 +174,6 @@ export async function handleAIQuizGenerationRequest(request: Request, dependenci
     );
   }
 
-  const env = dependencies.env ?? process.env;
   const fallbackEnabled = explicitDevelopmentFallbackEnabled(env);
   const mockGenerator = dependencies.mockGenerator ?? generateDevelopmentMockDraft;
   const apiKey = env.OPENAI_API_KEY?.trim();
@@ -148,10 +182,15 @@ export async function handleAIQuizGenerationRequest(request: Request, dependenci
     return errorResponse(503, "AI_QUIZ_CONFIGURATION", "AI quiz generation is not configured.", false);
   }
 
+  const model = env.OPENAI_QUIZ_MODEL?.trim() || DEFAULT_QUIZ_MODEL;
+  if (!SUPPORTED_QUIZ_MODELS.has(model)) {
+    return errorResponse(503, "AI_QUIZ_CONFIGURATION", "AI quiz generation is not configured for the requested model.", false);
+  }
+
   try {
     const provider = (dependencies.providerFactory ?? createOpenAIQuizProvider)({
       apiKey,
-      model: env.OPENAI_QUIZ_MODEL?.trim() || "gpt-5.6-terra",
+      model,
     });
     const quiz = await generateValidatedQuizDraft({ request: validation.value, provider, signal: request.signal });
     return successResponse({ ok: true, quiz, source: "openai" });

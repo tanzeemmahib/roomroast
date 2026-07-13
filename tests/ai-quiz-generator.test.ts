@@ -17,7 +17,7 @@ import {
   type OpenAIResponseCreateBody,
   type QuizGenerationProvider,
 } from "../lib/ai-quiz/openai-provider";
-import { InMemoryQuizGenerationRateLimiter } from "../lib/ai-quiz/rate-limit";
+import { InMemoryQuizGenerationRateLimiter, rateLimitKeyForRequest } from "../lib/ai-quiz/rate-limit";
 import { validateAIQuizGenerationRequest } from "../lib/ai-quiz/request-validation";
 
 const requestInput: AIQuizGenerationRequest = {
@@ -63,6 +63,21 @@ function jsonRequest(body: unknown, signal?: AbortSignal) {
     body: JSON.stringify(body),
     signal,
   });
+}
+
+function streamedJsonRequest(bytes: Uint8Array) {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
+  return new Request("http://localhost/api/quiz-generator", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: stream,
+    duplex: "half",
+  } as RequestInit & { duplex: "half" });
 }
 
 async function readResult(response: Response) {
@@ -144,9 +159,97 @@ test("malformed requests are rejected before a provider is created", async () =>
   assert.equal(validateAIQuizGenerationRequest({ ...requestInput, difficulty: "Impossible" }).ok, false);
 });
 
+test("request-body byte boundaries are enforced before provider creation", async () => {
+  let providerCreated = false;
+  const encoder = new TextEncoder();
+  const prefix = '{"topic":"';
+  const suffix = '"}';
+  const exactBody = `${prefix}${"a".repeat(8_192 - encoder.encode(prefix + suffix).byteLength)}${suffix}`;
+  const oversizedBody = `${prefix}${"a".repeat(8_193 - encoder.encode(prefix + suffix).byteLength)}${suffix}`;
+  assert.equal(encoder.encode(exactBody).byteLength, 8_192);
+  assert.equal(encoder.encode(oversizedBody).byteLength, 8_193);
+
+  const dependencies = {
+    env: { OPENAI_API_KEY: "secret", NODE_ENV: "test" },
+    limiter: allowLimiter,
+    providerFactory: () => {
+      providerCreated = true;
+      return providerReturning(validDraft());
+    },
+  };
+  const exactResponse = await handleAIQuizGenerationRequest(streamedJsonRequest(encoder.encode(exactBody)), dependencies);
+  assert.equal(exactResponse.status, 400);
+  assert.match(await exactResponse.text(), /AI_QUIZ_INVALID_REQUEST/);
+
+  const oversizedResponse = await handleAIQuizGenerationRequest(streamedJsonRequest(encoder.encode(oversizedBody)), dependencies);
+  assert.equal(oversizedResponse.status, 413);
+  assert.equal(providerCreated, false);
+});
+
+test("multibyte and malformed UTF-8 bodies are rejected safely before provider creation", async () => {
+  let providerCreated = false;
+  const encoder = new TextEncoder();
+  const multibyteBody = `{"topic":"${"é".repeat(4_092)}"}`;
+  const multibyteBytes = encoder.encode(multibyteBody);
+  assert.ok(multibyteBody.length < 8_192);
+  assert.ok(multibyteBytes.byteLength > 8_192);
+
+  const dependencies = {
+    env: { OPENAI_API_KEY: "secret", NODE_ENV: "test" },
+    limiter: allowLimiter,
+    providerFactory: () => {
+      providerCreated = true;
+      return providerReturning(validDraft());
+    },
+  };
+  const multibyteResponse = await handleAIQuizGenerationRequest(streamedJsonRequest(multibyteBytes), dependencies);
+  assert.equal(multibyteResponse.status, 413);
+
+  const malformedResponse = await handleAIQuizGenerationRequest(streamedJsonRequest(new Uint8Array([0xc3, 0x28])), dependencies);
+  const malformedResult = await readResult(malformedResponse);
+  assert.equal(malformedResponse.status, 400);
+  assert.equal(malformedResult.ok ? null : malformedResult.error.code, "AI_QUIZ_INVALID_REQUEST");
+  assert.equal(malformedResult.ok ? null : malformedResult.error.message, "The request body is not valid JSON.");
+  assert.equal(providerCreated, false);
+});
+
+test("non-Vercel production rejects an untrusted rate-limit environment", async () => {
+  let limiterCalled = false;
+  let providerCreated = false;
+  const response = await handleAIQuizGenerationRequest(jsonRequest(requestInput), {
+    env: { OPENAI_API_KEY: "secret", NODE_ENV: "production" },
+    limiter: { consume: () => { limiterCalled = true; return { allowed: true, remaining: 3 }; } },
+    providerFactory: () => {
+      providerCreated = true;
+      return providerReturning(validDraft());
+    },
+  });
+  const result = await readResult(response);
+  assert.equal(response.status, 503);
+  assert.equal(result.ok ? null : result.error.code, "AI_QUIZ_CONFIGURATION");
+  assert.equal(limiterCalled, false);
+  assert.equal(providerCreated, false);
+});
+
+test("unsupported configured models are rejected before provider creation", async () => {
+  let providerCreated = false;
+  const response = await handleAIQuizGenerationRequest(jsonRequest(requestInput), {
+    env: { OPENAI_API_KEY: "secret", OPENAI_QUIZ_MODEL: "gpt-5.6-sol", NODE_ENV: "production", VERCEL: "1" },
+    limiter: allowLimiter,
+    providerFactory: () => {
+      providerCreated = true;
+      return providerReturning(validDraft());
+    },
+  });
+  const result = await readResult(response);
+  assert.equal(response.status, 503);
+  assert.equal(result.ok ? null : result.error.code, "AI_QUIZ_CONFIGURATION");
+  assert.equal(providerCreated, false);
+});
+
 test("missing API key returns a configuration error without exposing a secret", async () => {
   const response = await handleAIQuizGenerationRequest(jsonRequest(requestInput), {
-    env: { NODE_ENV: "production" },
+    env: { NODE_ENV: "production", VERCEL: "1" },
     limiter: allowLimiter,
   });
   const text = await response.text();
@@ -182,7 +285,7 @@ test("post-generation validation rejects duplicate IDs and unsafe or uncertain c
 test("production never silently uses the mock fallback", async () => {
   let mockCalled = false;
   const response = await handleAIQuizGenerationRequest(jsonRequest(requestInput), {
-    env: { NODE_ENV: "production", AI_QUIZ_MOCK_FALLBACK: "true" },
+    env: { NODE_ENV: "production", VERCEL: "1", AI_QUIZ_MOCK_FALLBACK: "true" },
     limiter: allowLimiter,
     mockGenerator: () => {
       mockCalled = true;
@@ -193,7 +296,7 @@ test("production never silently uses the mock fallback", async () => {
   assert.equal(mockCalled, false);
 
   const providerFailure = await handleAIQuizGenerationRequest(jsonRequest(requestInput), {
-    env: { NODE_ENV: "production", AI_QUIZ_MOCK_FALLBACK: "true", OPENAI_API_KEY: "secret" },
+    env: { NODE_ENV: "production", VERCEL: "1", AI_QUIZ_MOCK_FALLBACK: "true", OPENAI_API_KEY: "secret" },
     limiter: allowLimiter,
     providerFactory: () => ({ generate: async () => { throw new QuizProviderError("provider"); } }),
     mockGenerator: () => {
@@ -286,6 +389,7 @@ for (const [kind, expectedStatus, expectedCode] of [
     assert.equal(response.status, expectedStatus);
     assert.match(text, new RegExp(expectedCode));
     assert.doesNotMatch(text, /sk-super-secret|stack|OpenAIError/i);
+    if (kind === "rate_limit") assert.equal(response.headers.get("Retry-After"), "30");
   });
 }
 
@@ -338,12 +442,43 @@ test("request rate limiting blocks excess attempts with Retry-After", async () =
   assert.equal(third.status, 200);
 });
 
+test("rate-limit identity trusts only Vercel-controlled headers and bucket storage is bounded", () => {
+  const spoofedA = new Request("http://localhost", { headers: { "x-forwarded-for": "192.0.2.1" } });
+  const spoofedB = new Request("http://localhost", { headers: { "x-forwarded-for": "192.0.2.2" } });
+  assert.equal(rateLimitKeyForRequest(spoofedA), rateLimitKeyForRequest(spoofedB));
+
+  const vercelA = new Request("http://localhost", { headers: { "x-vercel-forwarded-for": "192.0.2.1" } });
+  const vercelB = new Request("http://localhost", { headers: { "x-vercel-forwarded-for": "192.0.2.2" } });
+  assert.notEqual(rateLimitKeyForRequest(vercelA, true), rateLimitKeyForRequest(vercelB, true));
+
+  const limiter = new InMemoryQuizGenerationRateLimiter(1, 60_000, () => 1_000, 2);
+  assert.equal(limiter.consume("first").allowed, true);
+  assert.equal(limiter.consume("second").allowed, true);
+  assert.equal(limiter.consume("third").allowed, true);
+  assert.equal(limiter.consume("first").allowed, true);
+});
+
+test("rate limiter rejects invalid bucket-capacity configuration", () => {
+  for (const maxBuckets of [0, -1, 1.5, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN]) {
+    assert.throws(
+      () => new InMemoryQuizGenerationRateLimiter(1, 60_000, () => 1_000, maxBuckets),
+      (error: unknown) => error instanceof RangeError && /positive finite integer/.test(error.message),
+    );
+  }
+});
+
 test("manual quiz editor workflow remains present and AI requests stay server-routed", () => {
   const editor = readFileSync("components/quiz-editor.tsx", "utf8");
   const route = readFileSync("app/api/quiz-generator/route.ts", "utf8");
   assert.match(editor, /Manual builder/);
   assert.match(editor, /Save quiz/);
   assert.match(editor, /fetch\("\/api\/quiz-generator"/);
+  assert.match(editor, /generatingRef\.current/);
+  assert.match(editor, /if \(generatingRef\.current\) return/);
+  assert.match(editor, /generationController\.current !== controller/);
+  assert.match(editor, /generationController\.current = null/);
+  assert.match(editor, /controller\?\.abort\(\)/);
+  assert.match(editor, /aria-busy=\{generating\}/);
   assert.doesNotMatch(editor, /OPENAI_API_KEY|from ["']openai["']/);
   assert.match(route, /export async function POST/);
   assert.doesNotMatch(route, /export async function GET/);
