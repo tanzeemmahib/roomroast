@@ -6,6 +6,7 @@ import type {
 } from "./rpc-types";
 
 export const PRODUCTION_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
+export const PLAYER_AVATAR_IDS = ["blaze", "brain", "bot", "frog", "ghost", "rocket", "tiger", "alien"] as const;
 
 export function normalizeProductionRoomCode(value: string) {
   return value.replace(/[\s-]/g, "").toUpperCase();
@@ -21,6 +22,10 @@ export function chooseUniqueRoomCode(
     if (PRODUCTION_ROOM_CODE_PATTERN.test(code) && !isTaken(code)) return code;
   }
   return null;
+}
+
+export function isValidPlayerAvatarId(value: unknown): value is (typeof PLAYER_AVATAR_IDS)[number] {
+  return typeof value === "string" && (PLAYER_AVATAR_IDS as readonly string[]).includes(value);
 }
 
 const roomThemes = new Set(["inferno", "void-pulse", "frost-byte", "acid-lab", "royal-chaos"]);
@@ -96,7 +101,7 @@ export function validateCreateRoomRpcInput(input: CreateRoomRpcInput) {
 
 export type JoinDecisionInput = {
   authUserId: string | null;
-  existingPlayerId: string | null;
+  existingMembership: { playerId: string; permanentlyDeparted: boolean } | null;
   nickname: string;
   activeNicknames: string[];
   activePlayerCount: number;
@@ -109,18 +114,39 @@ export type JoinDecisionInput = {
 export type JoinDecision =
   | { kind: "reject"; reason: "auth" | "nickname" | "closed" | "started" | "full" }
   | { kind: "reconnect"; playerId: string }
+  | { kind: "rejoin"; playerId: string }
   | { kind: "join" };
 
 export function decideJoin(input: JoinDecisionInput): JoinDecision {
   if (!input.authUserId) return { kind: "reject", reason: "auth" };
-  if (input.existingPlayerId) return { kind: "reconnect", playerId: input.existingPlayerId };
+  if (input.existingMembership && !input.existingMembership.permanentlyDeparted) {
+    return { kind: "reconnect", playerId: input.existingMembership.playerId };
+  }
   if (input.roomStatus === "completed" || input.roomStatus === "closed") return { kind: "reject", reason: "closed" };
+  if (input.roomPhase === "final") return { kind: "reject", reason: "closed" };
   if (input.roomPhase !== "lobby" && !input.allowLateJoin) return { kind: "reject", reason: "started" };
   if (input.activePlayerCount >= input.maxPlayers) return { kind: "reject", reason: "full" };
   if (input.activeNicknames.some((name) => name.trim().toLowerCase() === input.nickname.trim().toLowerCase())) {
     return { kind: "reject", reason: "nickname" };
   }
-  return { kind: "join" };
+  return input.existingMembership
+    ? { kind: "rejoin", playerId: input.existingMembership.playerId }
+    : { kind: "join" };
+}
+
+export type LookupJoinStatusInput = {
+  roomStatus: "open" | "in_progress" | "completed" | "closed";
+  roomPhase: string;
+  allowLateJoin: boolean;
+  activePlayerCount: number;
+  maxPlayers: number;
+};
+
+export function lookupJoinStatus(input: LookupJoinStatusInput): "joinable" | "full" | "closed" | "started" {
+  if (input.roomStatus === "completed" || input.roomStatus === "closed" || input.roomPhase === "final") return "closed";
+  if (input.activePlayerCount >= input.maxPlayers) return "full";
+  if (input.roomPhase !== "lobby" && !input.allowLateJoin) return "started";
+  return "joinable";
 }
 
 export function reconnectPlayerIdForAuth(

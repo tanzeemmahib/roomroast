@@ -5,6 +5,8 @@ import test from "node:test";
 import {
   chooseUniqueRoomCode,
   decideJoin,
+  isValidPlayerAvatarId,
+  lookupJoinStatus,
   normalizeProductionRoomCode,
   reconnectPlayerIdForAuth,
   validateCreateRoomRpcInput,
@@ -158,7 +160,7 @@ test("room creation fixtures reject malformed or mismatched quiz snapshots", () 
 test("join decisions enforce auth, idempotent membership, nickname, and capacity", () => {
   const base = {
     authUserId: "auth-1",
-    existingPlayerId: null,
+    existingMembership: null,
     nickname: "Nova",
     activeNicknames: ["Mina"],
     activePlayerCount: 2,
@@ -169,10 +171,62 @@ test("join decisions enforce auth, idempotent membership, nickname, and capacity
   };
   assert.deepEqual(decideJoin(base), { kind: "join" });
   assert.deepEqual(decideJoin({ ...base, authUserId: null }), { kind: "reject", reason: "auth" });
-  assert.deepEqual(decideJoin({ ...base, existingPlayerId: "player-1" }), { kind: "reconnect", playerId: "player-1" });
+  assert.deepEqual(decideJoin({
+    ...base,
+    existingMembership: { playerId: "player-1", permanentlyDeparted: false },
+  }), { kind: "reconnect", playerId: "player-1" });
   assert.deepEqual(decideJoin({ ...base, activeNicknames: ["nova"] }), { kind: "reject", reason: "nickname" });
   assert.deepEqual(decideJoin({ ...base, activePlayerCount: 8 }), { kind: "reject", reason: "full" });
   assert.deepEqual(decideJoin({ ...base, roomPhase: "question", allowLateJoin: false }), { kind: "reject", reason: "started" });
+});
+
+test("permanently departed memberships rejoin only through current room rules", () => {
+  const departed = {
+    authUserId: "auth-1",
+    existingMembership: { playerId: "player-1", permanentlyDeparted: true },
+    nickname: "Nova",
+    activeNicknames: ["Mina"],
+    activePlayerCount: 2,
+    maxPlayers: 8,
+    roomStatus: "open" as const,
+    roomPhase: "lobby",
+    allowLateJoin: true,
+  };
+
+  assert.deepEqual(decideJoin(departed), { kind: "rejoin", playerId: "player-1" });
+  assert.deepEqual(decideJoin({ ...departed, activePlayerCount: 8 }), { kind: "reject", reason: "full" });
+  assert.deepEqual(decideJoin({ ...departed, roomStatus: "closed" }), { kind: "reject", reason: "closed" });
+  assert.deepEqual(decideJoin({ ...departed, roomPhase: "final" }), { kind: "reject", reason: "closed" });
+  assert.deepEqual(decideJoin({ ...departed, roomPhase: "question", allowLateJoin: false }), {
+    kind: "reject",
+    reason: "started",
+  });
+  assert.deepEqual(decideJoin({ ...departed, roomPhase: "question", allowLateJoin: true }), {
+    kind: "rejoin",
+    playerId: "player-1",
+  });
+});
+
+test("room lookup exposes one consistent authoritative join status", () => {
+  const base = {
+    roomStatus: "open" as const,
+    roomPhase: "lobby",
+    allowLateJoin: false,
+    activePlayerCount: 2,
+    maxPlayers: 8,
+  };
+
+  assert.equal(lookupJoinStatus(base), "joinable");
+  assert.equal(lookupJoinStatus({ ...base, activePlayerCount: 8 }), "full");
+  assert.equal(lookupJoinStatus({ ...base, roomStatus: "closed" }), "closed");
+  assert.equal(lookupJoinStatus({ ...base, roomPhase: "question" }), "started");
+  assert.equal(lookupJoinStatus({ ...base, roomPhase: "question", allowLateJoin: true }), "joinable");
+});
+
+test("avatar validation rejects null and accepts only the lifecycle allowlist", () => {
+  assert.equal(isValidPlayerAvatarId(null), false);
+  assert.equal(isValidPlayerAvatarId("unknown"), false);
+  assert.equal(isValidPlayerAvatarId("blaze"), true);
 });
 
 test("reconnection resolves only by the authenticated identity", () => {
@@ -221,7 +275,9 @@ test("migration is additive, isolated, and keeps private data out of Realtime", 
   const sql = readFileSync(migrationPath, "utf8");
   for (const table of [
     "roomroast_rooms",
+    "roomroast_room_identities",
     "roomroast_players",
+    "roomroast_player_identities",
     "roomroast_public_questions",
     "roomroast_private_questions",
     "roomroast_answers",
@@ -238,6 +294,13 @@ test("migration is additive, isolated, and keeps private data out of Realtime", 
   assert.doesNotMatch(sql, /add table public\.roomroast_private_questions/i);
   assert.doesNotMatch(sql, /add table public\.roomroast_public_questions/i);
   assert.doesNotMatch(sql, /add table public\.roomroast_answers/i);
+  assert.doesNotMatch(sql, /add table public\.roomroast_(?:room|player)_identities/i);
+  assert.doesNotMatch(sql, /grant select on table public\.roomroast_(?:room|player)_identities/i);
+  assert.doesNotMatch(sql, /create policy [^;]+ on public\.roomroast_(?:room|player)_identities/i);
+  assert.equal(
+    sql.match(/foreign key \(room_id, player_id\)\s+references public\.roomroast_players\(room_id, id\)/gi)?.length,
+    3,
+  );
   assert.match(sql, /room\.phase = 'reveal'/i);
   assert.match(sql, /revoke all on function public\.roomroast_get_revealed_question/i);
 });
@@ -263,8 +326,20 @@ test("room lifecycle RPC SQL is scoped, atomic, and participant-safe", () => {
   assert.match(sql, /for update/gi);
   assert.match(sql, /exception when unique_violation/i);
   assert.match(foundationSql, /unique \(host_auth_user_id, create_request_id\)/i);
-  assert.match(foundationSql, /on public\.roomroast_players\(room_id, auth_user_id\)/i);
+  assert.match(foundationSql, /unique \(room_id, auth_user_id\)/i);
+  assert.match(foundationSql, /unique \(room_id, client_session_id\)/i);
   assert.match(foundationSql, /on public\.roomroast_players\(room_id, lower\(btrim\(display_name\)\)\)/i);
+  assert.doesNotMatch(
+    foundationSql.match(/create table public\.roomroast_rooms \([\s\S]+?\n\);/i)?.[0] ?? "",
+    /host_auth_user_id|create_request_id|host_client_session_id/i,
+  );
+  assert.doesNotMatch(
+    foundationSql.match(/create table public\.roomroast_players \([\s\S]+?\n\);/i)?.[0] ?? "",
+    /auth_user_id|client_session_id/i,
+  );
+  assert.match(sql, /and player\.left_at is null[\s\S]+for update;/i);
+  assert.match(sql, /p_avatar_id is null[\s\S]+ROOMROAST_INVALID_JOIN_REQUEST/i);
+  assert.match(sql, /v_joinable := v_join_status = 'joinable'/i);
   assert.doesNotMatch(sql, /select[\s\S]+from public\.roomroast_private_questions/i);
   assert.match(sql, /'revealedAnswer', null/i);
   assert.doesNotMatch(sql, /grant execute on function public\.roomroast_build_participant_session/i);

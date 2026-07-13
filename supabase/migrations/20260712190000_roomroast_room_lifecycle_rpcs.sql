@@ -64,6 +64,10 @@ begin
   end if;
 
   if pg_catalog.jsonb_typeof(p_settings->'quizId') <> 'string'
+    or pg_catalog.jsonb_typeof(p_settings->'theme') <> 'string'
+    or pg_catalog.jsonb_typeof(p_settings->'mode') <> 'string'
+    or pg_catalog.jsonb_typeof(p_settings->'roastIntensity') <> 'string'
+    or pg_catalog.jsonb_typeof(p_settings->'showCorrectAnswer') <> 'string'
     or pg_catalog.char_length(pg_catalog.btrim(p_settings->>'quizId')) not between 1 and 120
     or p_settings->>'theme' not in ('inferno', 'void-pulse', 'frost-byte', 'acid-lab', 'royal-chaos')
     or p_settings->>'mode' not in ('classic', 'speed', 'comeback', 'friendly', 'wild', 'teams', 'survival', 'guard', 'chaos')
@@ -129,7 +133,9 @@ declare
   v_time_limit integer;
   v_correct_index integer;
 begin
-  if pg_catalog.jsonb_typeof(p_public_questions) <> 'array'
+  if p_public_questions is null
+    or p_private_questions is null
+    or pg_catalog.jsonb_typeof(p_public_questions) <> 'array'
     or pg_catalog.jsonb_typeof(p_private_questions) <> 'array'
   then
     return false;
@@ -239,6 +245,7 @@ as $$
 declare
   v_room public.roomroast_rooms%rowtype;
   v_actor public.roomroast_players%rowtype;
+  v_actor_identity public.roomroast_player_identities%rowtype;
   v_players jsonb;
   v_public_question jsonb;
   v_my_answer jsonb;
@@ -256,16 +263,31 @@ begin
     return null;
   end if;
 
-  v_is_host := v_room.host_auth_user_id = auth.uid();
+  select exists (
+    select 1
+    from public.roomroast_room_identities as identity
+    where identity.room_id = v_room.id
+      and identity.host_auth_user_id = auth.uid()
+  ) into v_is_host;
 
   select player.* into v_actor
   from public.roomroast_players as player
+  join public.roomroast_player_identities as identity
+    on identity.room_id = player.room_id
+   and identity.player_id = player.id
   where player.room_id = v_room.id
-    and player.auth_user_id = auth.uid()
+    and identity.auth_user_id = auth.uid()
     and player.left_at is null
     and not player.is_bot;
 
-  if not v_is_host and not found then
+  if v_actor.id is not null then
+    select identity.* into v_actor_identity
+    from public.roomroast_player_identities as identity
+    where identity.room_id = v_room.id
+      and identity.player_id = v_actor.id;
+  end if;
+
+  if not v_is_host and v_actor.id is null then
     raise exception using errcode = 'P0001', message = 'ROOMROAST_NOT_A_MEMBER';
   end if;
 
@@ -323,7 +345,7 @@ begin
     'transport', 'supabase',
     'actor', pg_catalog.jsonb_build_object(
       'authUserId', auth.uid(),
-      'clientSessionId', v_actor.client_session_id,
+      'clientSessionId', v_actor_identity.client_session_id,
       'playerId', v_actor.id,
       'isHost', v_is_host
     ),
@@ -371,6 +393,7 @@ declare
   v_auth_user_id uuid := auth.uid();
   v_existing_room_id uuid;
   v_room_id uuid;
+  v_host_player_id uuid;
   v_room_code text;
   v_attempt integer := 0;
   v_question_count integer;
@@ -387,10 +410,14 @@ begin
     raise exception using errcode = 'P0001', message = 'ROOMROAST_INVALID_CREATE_REQUEST';
   end if;
 
-  select room.id into v_existing_room_id
-  from public.roomroast_rooms as room
-  where room.host_auth_user_id = v_auth_user_id
-    and room.create_request_id = p_request_id;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(v_auth_user_id::text || ':' || p_request_id::text, 0)
+  );
+
+  select identity.room_id into v_existing_room_id
+  from public.roomroast_room_identities as identity
+  where identity.host_auth_user_id = v_auth_user_id
+    and identity.create_request_id = p_request_id;
 
   if found then
     return public.roomroast_build_participant_session(v_existing_room_id);
@@ -415,32 +442,33 @@ begin
     begin
       insert into public.roomroast_rooms (
         code,
-        host_auth_user_id,
-        create_request_id,
-        host_client_session_id,
         quiz_id,
         quiz_title,
         settings
       ) values (
         v_room_code,
-        v_auth_user_id,
-        p_request_id,
-        p_host_client_session_id,
         pg_catalog.btrim(p_quiz_id),
         pg_catalog.btrim(p_quiz_title),
         p_settings
       ) returning id into v_room_id;
       exit;
     exception when unique_violation then
-      select room.id into v_existing_room_id
-      from public.roomroast_rooms as room
-      where room.host_auth_user_id = v_auth_user_id
-        and room.create_request_id = p_request_id;
-      if found then
-        return public.roomroast_build_participant_session(v_existing_room_id);
-      end if;
+      -- A room-code collision is retried; request idempotency is serialized by
+      -- the transaction advisory lock above.
     end;
   end loop;
+
+  insert into public.roomroast_room_identities (
+    room_id,
+    host_auth_user_id,
+    create_request_id,
+    host_client_session_id
+  ) values (
+    v_room_id,
+    v_auth_user_id,
+    p_request_id,
+    p_host_client_session_id
+  );
 
   v_question_count := pg_catalog.jsonb_array_length(p_public_questions);
   for v_index in 0..(v_question_count - 1) loop
@@ -480,20 +508,31 @@ begin
 
   insert into public.roomroast_players (
     room_id,
-    auth_user_id,
-    client_session_id,
     display_name,
     avatar_id,
     is_bot,
     ready
   ) values (
     v_room_id,
-    v_auth_user_id,
-    p_host_client_session_id,
+    -- The existing host flow has no display-name/avatar controls. These
+    -- server-owned defaults preserve that contract without accepting identity,
+    -- score, phase, or timestamp authority from the caller.
     'Host',
     'blaze',
     false,
     true
+  ) returning id into v_host_player_id;
+
+  insert into public.roomroast_player_identities (
+    player_id,
+    room_id,
+    auth_user_id,
+    client_session_id
+  ) values (
+    v_host_player_id,
+    v_room_id,
+    v_auth_user_id,
+    p_host_client_session_id
   );
 
   return public.roomroast_build_participant_session(v_room_id);
@@ -520,7 +559,7 @@ begin
     raise exception using errcode = 'P0001', message = 'ROOMROAST_AUTH_REQUIRED';
   end if;
   if v_code !~ '^[A-HJ-NP-Z2-9]{6}$' then
-    return null;
+    raise exception using errcode = 'P0001', message = 'ROOMROAST_INVALID_CODE';
   end if;
 
   select room.* into v_room
@@ -538,16 +577,13 @@ begin
 
   v_max_players := (v_room.settings->>'maxPlayers')::integer;
   v_allow_late_join := (v_room.settings->>'allowLateJoin')::boolean;
-  v_joinable := v_room.status in ('open', 'in_progress')
-    and (v_room.phase = 'lobby' or v_allow_late_join)
-    and v_player_count < v_max_players;
-
   v_join_status := case
-    when v_room.status in ('completed', 'closed') then 'closed'
+    when v_room.status in ('completed', 'closed') or v_room.phase = 'final' then 'closed'
     when v_player_count >= v_max_players then 'full'
-    when v_room.phase <> 'lobby' then 'started'
+    when v_room.phase <> 'lobby' and not v_allow_late_join then 'started'
     else 'joinable'
   end;
+  v_joinable := v_join_status = 'joinable';
 
   return pg_catalog.jsonb_build_object(
     'code', v_room.code,
@@ -579,6 +615,7 @@ declare
   v_name text := pg_catalog.btrim(coalesce(p_display_name, ''));
   v_room public.roomroast_rooms%rowtype;
   v_existing_player public.roomroast_players%rowtype;
+  v_new_player_id uuid;
   v_player_count integer;
   v_max_players integer;
   v_allow_late_join boolean;
@@ -590,6 +627,7 @@ begin
     or pg_catalog.char_length(coalesce(p_client_session_id, '')) not between 8 and 200
     or pg_catalog.char_length(v_name) not between 2 and 18
     or v_name ~ '[[:cntrl:]]'
+    or p_avatar_id is null
     or p_avatar_id not in ('blaze', 'brain', 'bot', 'frog', 'ghost', 'rocket', 'tiger', 'alien')
   then
     raise exception using errcode = 'P0001', message = 'ROOMROAST_INVALID_JOIN_REQUEST';
@@ -606,35 +644,45 @@ begin
 
   select player.* into v_existing_player
   from public.roomroast_players as player
+  join public.roomroast_player_identities as identity
+    on identity.room_id = player.room_id
+   and identity.player_id = player.id
   where player.room_id = v_room.id
-    and player.auth_user_id = v_auth_user_id
+    and identity.auth_user_id = v_auth_user_id
     and not player.is_bot;
 
-  if found then
+  if v_existing_player.id is not null and v_existing_player.left_at is null then
     if exists (
       select 1
-      from public.roomroast_players as player
-      where player.room_id = v_room.id
-        and player.left_at is null
-        and player.id <> v_existing_player.id
-        and pg_catalog.lower(pg_catalog.btrim(player.display_name)) = pg_catalog.lower(v_name)
+      from public.roomroast_player_identities as identity
+      where identity.room_id = v_room.id
+        and identity.client_session_id = p_client_session_id
+        and identity.player_id <> v_existing_player.id
     ) then
-      raise exception using errcode = 'P0001', message = 'ROOMROAST_NICKNAME_TAKEN';
+      raise exception using errcode = 'P0001', message = 'ROOMROAST_SESSION_CONFLICT';
     end if;
 
+    update public.roomroast_player_identities
+    set client_session_id = p_client_session_id
+    where room_id = v_room.id
+      and player_id = v_existing_player.id;
+
     update public.roomroast_players
-    set client_session_id = p_client_session_id,
-        display_name = v_name,
-        avatar_id = p_avatar_id,
-        connection_state = 'connected',
+    set connection_state = 'connected',
         last_seen_at = pg_catalog.now(),
-        left_at = null
-    where id = v_existing_player.id;
+        left_at = v_existing_player.left_at
+    where room_id = v_room.id
+      and id = v_existing_player.id;
+
+    update public.roomroast_room_identities
+    set host_client_session_id = p_client_session_id
+    where room_id = v_room.id
+      and host_auth_user_id = v_auth_user_id;
 
     return public.roomroast_build_participant_session(v_room.id);
   end if;
 
-  if v_room.status in ('completed', 'closed') then
+  if v_room.status in ('completed', 'closed') or v_room.phase = 'final' then
     raise exception using errcode = 'P0001', message = 'ROOMROAST_ROOM_CLOSED';
   end if;
 
@@ -658,27 +706,64 @@ begin
     from public.roomroast_players as player
     where player.room_id = v_room.id
       and player.left_at is null
+      and (v_existing_player.id is null or player.id <> v_existing_player.id)
       and pg_catalog.lower(pg_catalog.btrim(player.display_name)) = pg_catalog.lower(v_name)
   ) then
     raise exception using errcode = 'P0001', message = 'ROOMROAST_NICKNAME_TAKEN';
   end if;
 
+  if exists (
+    select 1
+    from public.roomroast_player_identities as identity
+    where identity.room_id = v_room.id
+      and identity.client_session_id = p_client_session_id
+      and (v_existing_player.id is null or identity.player_id <> v_existing_player.id)
+  ) then
+    raise exception using errcode = 'P0001', message = 'ROOMROAST_SESSION_CONFLICT';
+  end if;
+
+  if v_existing_player.id is not null then
+    update public.roomroast_players
+    set display_name = v_name,
+        avatar_id = p_avatar_id,
+        connection_state = 'connected',
+        last_seen_at = pg_catalog.now(),
+        left_at = null
+    where room_id = v_room.id
+      and id = v_existing_player.id;
+
+    update public.roomroast_player_identities
+    set client_session_id = p_client_session_id
+    where room_id = v_room.id
+      and player_id = v_existing_player.id;
+
+    return public.roomroast_build_participant_session(v_room.id);
+  end if;
+
   insert into public.roomroast_players (
     room_id,
-    auth_user_id,
-    client_session_id,
     display_name,
     avatar_id,
     is_bot,
     ready
   ) values (
     v_room.id,
-    v_auth_user_id,
-    p_client_session_id,
     v_name,
     p_avatar_id,
     false,
     true
+  ) returning id into v_new_player_id;
+
+  insert into public.roomroast_player_identities (
+    player_id,
+    room_id,
+    auth_user_id,
+    client_session_id
+  ) values (
+    v_new_player_id,
+    v_room.id,
+    v_auth_user_id,
+    p_client_session_id
   );
 
   return public.roomroast_build_participant_session(v_room.id);
@@ -707,7 +792,7 @@ begin
   if v_code !~ '^[A-HJ-NP-Z2-9]{6}$'
     or pg_catalog.char_length(coalesce(p_client_session_id, '')) not between 8 and 200
   then
-    return null;
+    raise exception using errcode = 'P0001', message = 'ROOMROAST_INVALID_RECONNECT_REQUEST';
   end if;
 
   select room.* into v_room
@@ -721,8 +806,12 @@ begin
 
   select player.* into v_player
   from public.roomroast_players as player
+  join public.roomroast_player_identities as identity
+    on identity.room_id = player.room_id
+   and identity.player_id = player.id
   where player.room_id = v_room.id
-    and player.auth_user_id = v_auth_user_id
+    and identity.auth_user_id = v_auth_user_id
+    and player.left_at is null
     and not player.is_bot
   for update;
 
@@ -730,17 +819,39 @@ begin
     return null;
   end if;
 
-  update public.roomroast_players
-  set client_session_id = p_client_session_id,
-      connection_state = 'connected',
-      last_seen_at = pg_catalog.now(),
-      left_at = null
-  where id = v_player.id;
+  if exists (
+    select 1
+    from public.roomroast_player_identities as identity
+    where identity.room_id = v_room.id
+      and identity.client_session_id = p_client_session_id
+      and identity.player_id <> v_player.id
+  ) then
+    raise exception using errcode = 'P0001', message = 'ROOMROAST_SESSION_CONFLICT';
+  end if;
 
-  if v_room.host_auth_user_id = v_auth_user_id then
+  update public.roomroast_player_identities
+  set client_session_id = p_client_session_id
+  where room_id = v_room.id
+    and player_id = v_player.id;
+
+  update public.roomroast_players
+  set connection_state = 'connected',
+      last_seen_at = pg_catalog.now()
+  where room_id = v_room.id
+    and id = v_player.id;
+
+  if exists (
+    select 1
+    from public.roomroast_room_identities as identity
+    where identity.room_id = v_room.id
+      and identity.host_auth_user_id = v_auth_user_id
+  ) then
+    update public.roomroast_room_identities
+    set host_client_session_id = p_client_session_id
+    where room_id = v_room.id;
+
     update public.roomroast_rooms
-    set host_client_session_id = p_client_session_id,
-        host_connection_state = 'connected',
+    set host_connection_state = 'connected',
         host_last_seen_at = pg_catalog.now(),
         updated_at = pg_catalog.now(),
         version = version + 1

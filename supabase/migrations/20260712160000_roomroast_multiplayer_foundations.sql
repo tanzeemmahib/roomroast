@@ -7,9 +7,6 @@
 create table public.roomroast_rooms (
   id uuid primary key default gen_random_uuid(),
   code text not null unique,
-  host_auth_user_id uuid not null references auth.users(id) on delete restrict,
-  create_request_id uuid not null,
-  host_client_session_id text not null,
   quiz_id text not null,
   quiz_title text not null,
   status text not null default 'open'
@@ -32,17 +29,23 @@ create table public.roomroast_rooms (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint roomroast_rooms_code_format check (code ~ '^[A-HJ-NP-Z2-9]{6}$'),
-  constraint roomroast_rooms_create_request_key unique (host_auth_user_id, create_request_id),
   constraint roomroast_rooms_settings_no_answer_key check (
     not (settings ?| array['quiz', 'questions', 'answers', 'answerKey', 'answer_key', 'correctIndex', 'correct_index'])
   )
 );
 
+create table public.roomroast_room_identities (
+  room_id uuid primary key references public.roomroast_rooms(id) on delete restrict,
+  host_auth_user_id uuid not null references auth.users(id) on delete restrict,
+  create_request_id uuid not null,
+  host_client_session_id text not null,
+  constraint roomroast_room_identities_create_request_key
+    unique (host_auth_user_id, create_request_id)
+);
+
 create table public.roomroast_players (
   id uuid primary key default gen_random_uuid(),
   room_id uuid not null references public.roomroast_rooms(id) on delete restrict,
-  auth_user_id uuid references auth.users(id) on delete restrict,
-  client_session_id text,
   display_name text not null check (char_length(btrim(display_name)) between 2 and 18),
   avatar_id text not null,
   is_bot boolean not null default false,
@@ -59,11 +62,20 @@ create table public.roomroast_players (
   last_seen_at timestamptz not null default now(),
   joined_at timestamptz not null default now(),
   left_at timestamptz,
-  constraint roomroast_players_identity_check check (
-    (is_bot and auth_user_id is null and client_session_id is null)
-    or
-    (not is_bot and auth_user_id is not null and client_session_id is not null)
-  )
+  constraint roomroast_players_room_id_id_key unique (room_id, id)
+);
+
+create table public.roomroast_player_identities (
+  player_id uuid primary key,
+  room_id uuid not null,
+  auth_user_id uuid not null references auth.users(id) on delete restrict,
+  client_session_id text not null,
+  constraint roomroast_player_identities_player_fk
+    foreign key (room_id, player_id)
+    references public.roomroast_players(room_id, id)
+    on delete restrict,
+  constraint roomroast_player_identities_room_auth_key unique (room_id, auth_user_id),
+  constraint roomroast_player_identities_room_session_key unique (room_id, client_session_id)
 );
 
 create table public.roomroast_public_questions (
@@ -95,12 +107,16 @@ create table public.roomroast_private_questions (
 create table public.roomroast_answers (
   id uuid primary key default gen_random_uuid(),
   room_id uuid not null references public.roomroast_rooms(id) on delete restrict,
-  player_id uuid not null references public.roomroast_players(id) on delete restrict,
+  player_id uuid not null,
   question_index integer not null check (question_index >= 0),
   choice_index integer not null check (choice_index between 0 and 3),
   answered_at timestamptz not null default now(),
   response_ms integer not null check (response_ms >= 0),
   constraint roomroast_answers_once_per_question unique (room_id, question_index, player_id),
+  constraint roomroast_answers_room_player_fk
+    foreign key (room_id, player_id)
+    references public.roomroast_players(room_id, id)
+    on delete restrict,
   constraint roomroast_answers_public_question_fk
     foreign key (room_id, question_index)
     references public.roomroast_public_questions(room_id, question_index)
@@ -110,21 +126,17 @@ create table public.roomroast_answers (
 create table public.roomroast_reactions (
   id uuid primary key default gen_random_uuid(),
   room_id uuid not null references public.roomroast_rooms(id) on delete restrict,
-  player_id uuid not null references public.roomroast_players(id) on delete restrict,
+  player_id uuid not null,
   question_index integer not null check (question_index >= 0),
   reaction_id text not null check (
     reaction_id in ('wow', 'angry', 'surprised', 'heart', 'blush', 'rage', 'grin', 'laugh', 'dying-laugh')
   ),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint roomroast_reactions_room_player_fk
+    foreign key (room_id, player_id)
+    references public.roomroast_players(room_id, id)
+    on delete restrict
 );
-
-create unique index roomroast_players_room_auth_user_key
-  on public.roomroast_players(room_id, auth_user_id)
-  where auth_user_id is not null;
-
-create unique index roomroast_players_room_client_session_key
-  on public.roomroast_players(room_id, client_session_id)
-  where client_session_id is not null;
 
 create unique index roomroast_players_active_display_name_key
   on public.roomroast_players(room_id, lower(btrim(display_name)))
@@ -132,10 +144,6 @@ create unique index roomroast_players_active_display_name_key
 
 create index roomroast_players_room_joined_at_idx
   on public.roomroast_players(room_id, joined_at);
-
-create index roomroast_players_auth_user_id_idx
-  on public.roomroast_players(auth_user_id)
-  where auth_user_id is not null;
 
 create index roomroast_answers_room_question_idx
   on public.roomroast_answers(room_id, question_index);
@@ -147,14 +155,18 @@ create index roomroast_reactions_player_created_at_idx
   on public.roomroast_reactions(player_id, created_at desc);
 
 alter table public.roomroast_rooms enable row level security;
+alter table public.roomroast_room_identities enable row level security;
 alter table public.roomroast_players enable row level security;
+alter table public.roomroast_player_identities enable row level security;
 alter table public.roomroast_public_questions enable row level security;
 alter table public.roomroast_private_questions enable row level security;
 alter table public.roomroast_answers enable row level security;
 alter table public.roomroast_reactions enable row level security;
 
 revoke all privileges on table public.roomroast_rooms from anon, authenticated;
+revoke all privileges on table public.roomroast_room_identities from anon, authenticated;
 revoke all privileges on table public.roomroast_players from anon, authenticated;
+revoke all privileges on table public.roomroast_player_identities from anon, authenticated;
 revoke all privileges on table public.roomroast_public_questions from anon, authenticated;
 revoke all privileges on table public.roomroast_private_questions from anon, authenticated;
 revoke all privileges on table public.roomroast_answers from anon, authenticated;
@@ -170,9 +182,9 @@ as $$
   select auth.uid() is not null
     and exists (
       select 1
-      from public.roomroast_rooms as room
-      where room.id = p_room_id
-        and room.host_auth_user_id = auth.uid()
+      from public.roomroast_room_identities as identity
+      where identity.room_id = p_room_id
+        and identity.host_auth_user_id = auth.uid()
     );
 $$;
 
@@ -187,8 +199,11 @@ as $$
     and exists (
       select 1
       from public.roomroast_players as player
+      join public.roomroast_player_identities as identity
+        on identity.room_id = player.room_id
+       and identity.player_id = player.id
       where player.room_id = p_room_id
-        and player.auth_user_id = auth.uid()
+        and identity.auth_user_id = auth.uid()
         and player.left_at is null
         and not player.is_bot
     );
@@ -205,8 +220,11 @@ as $$
     and exists (
       select 1
       from public.roomroast_players as player
+      join public.roomroast_player_identities as identity
+        on identity.room_id = player.room_id
+       and identity.player_id = player.id
       where player.id = p_player_id
-        and player.auth_user_id = auth.uid()
+        and identity.auth_user_id = auth.uid()
         and player.left_at is null
         and not player.is_bot
     );
