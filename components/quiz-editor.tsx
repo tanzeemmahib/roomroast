@@ -1,15 +1,23 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { PageShell, FieldLabel, inputClass } from "./page-shell";
 import { TinyPill } from "./brand";
 import { Icons } from "@/components/ui/icons";
-import { generateQuiz, type QuizTone } from "@/lib/quiz-generator";
+import type { AIQuizGenerationResponse, AIQuizTone } from "@/lib/ai-quiz/contracts";
 import { getQuiz, makeId, saveQuiz } from "@/lib/storage";
 import type { Difficulty, Quiz, QuizQuestion } from "@/lib/types";
 
-const tones: QuizTone[] = ["Chill", "Spicy", "Menace", "Teacher Mode"];
+const tones: AIQuizTone[] = ["Chill", "Spicy", "Menace", "Teacher Mode"];
+
+const generationErrorMessages: Partial<Record<Extract<AIQuizGenerationResponse, { ok: false }>["error"]["code"], string>> = {
+  AI_QUIZ_RATE_LIMITED: "Too many drafts were requested. Give it a moment, then try again.",
+  AI_QUIZ_TIMEOUT: "That draft took too long. Try again with a clearer topic.",
+  AI_QUIZ_CONFIGURATION: "AI quiz generation is not configured yet.",
+  AI_QUIZ_INVALID_OUTPUT: "The draft did not pass validation. Try a clearer or narrower topic.",
+  AI_QUIZ_ABORTED: "Generation canceled. You can retry whenever you are ready.",
+};
 
 const newQuestion = (id = makeId("q")): QuizQuestion => ({
   id,
@@ -31,8 +39,9 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
   const [topic, setTopic] = useState("");
   const [generatorDifficulty, setGeneratorDifficulty] = useState<Difficulty>("Medium");
   const [questionCount, setQuestionCount] = useState(5);
-  const [tone, setTone] = useState<QuizTone>("Spicy");
+  const [tone, setTone] = useState<AIQuizTone>("Spicy");
   const [generating, setGenerating] = useState(false);
+  const generationController = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!quizId) return;
@@ -44,6 +53,8 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     }, 0);
     return () => window.clearTimeout(timer);
   }, [quizId]);
+
+  useEffect(() => () => generationController.current?.abort(), []);
 
   function updateQuestion(index: number, patch: Partial<QuizQuestion>) {
     setQuiz((current) => ({
@@ -66,22 +77,62 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     setQuiz((current) => ({ ...current, questions: current.questions.filter((_, questionIndex) => questionIndex !== index) }));
   }
 
-  function generateDraft(event: FormEvent<HTMLFormElement>) {
+  async function generateDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (generating) return;
     setError("");
     setGeneratedNotice("");
     if (topic.trim().length < 2) {
-      setError("Give the mock generator a real topic first.");
+      setError("Give the generator a real topic first.");
       return;
     }
     setGenerating(true);
-    window.setTimeout(() => {
-      const draft = generateQuiz({ topic, difficulty: generatorDifficulty, questionCount, tone });
-      setQuiz({ ...draft, id: "draft" });
+    const controller = new AbortController();
+    generationController.current = controller;
+    try {
+      const response = await fetch("/api/quiz-generator", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
+        body: JSON.stringify({ topic, difficulty: generatorDifficulty, questionCount, tone }),
+      });
+      const result = await response.json() as AIQuizGenerationResponse;
+      if (!result.ok) {
+        setError(generationErrorMessages[result.error.code] || "Quiz generation is temporarily unavailable. Please try again.");
+        return;
+      }
+      const firstQuestion = result.quiz.questions[0];
+      setQuiz({
+        id: "draft",
+        title: result.quiz.title,
+        description: result.quiz.description,
+        category: firstQuestion?.category || "General Knowledge",
+        difficulty: generatorDifficulty,
+        emoji: "AI",
+        accent: "#35d7dc",
+        builtIn: false,
+        questions: result.quiz.questions.map((question) => ({
+          id: question.id,
+          prompt: question.questionText,
+          choices: question.choices,
+          correctIndex: question.answerIndex,
+          explanation: question.explanation,
+          timeLimit: question.difficulty === "Easy" ? 18 : question.difficulty === "Hard" ? 12 : 15,
+        })),
+      });
       setBuilderMode("manual");
-      setGeneratedNotice("Mock AI draft generated. Review it, tweak anything, then save.");
+      setGeneratedNotice(result.source === "development-mock"
+        ? "Development mock draft generated. Review it, tweak anything, then save."
+        : "AI draft generated. Review every fact, tweak anything, then save.");
+    } catch (requestError) {
+      setError(requestError instanceof DOMException && requestError.name === "AbortError"
+        ? "Generation canceled. You can retry whenever you are ready."
+        : "Quiz generation is temporarily unavailable. Please try again.");
+    } finally {
+      if (generationController.current === controller) generationController.current = null;
       setGenerating(false);
-    }, 650);
+    }
   }
 
   function submit() {
@@ -132,7 +183,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
               Manual builder
             </button>
             <button type="button" onClick={() => setBuilderMode("ai")} className={`focus-ring rounded-2xl px-4 py-3 font-black transition ${builderMode === "ai" ? "bg-cyan-300 text-black" : "text-white/45 hover:bg-white/5 hover:text-white"}`}>
-              Generate mock AI quiz
+              Generate with AI
             </button>
           </div>
         )}
@@ -141,9 +192,9 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
           <form onSubmit={generateDraft} className="glass mt-8 rounded-[2rem] p-5 sm:p-8">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <FieldLabel>Mock AI generator</FieldLabel>
+                <FieldLabel>AI quiz generator</FieldLabel>
                 <h2 className="display-font text-3xl font-black">Forge a draft.</h2>
-                <p className="mt-2 text-sm text-white/42">This is local mock generation, not a real AI API yet. The draft stays editable before saving.</p>
+                <p className="mt-2 text-sm text-white/42">The draft stays editable before saving. Review generated facts before hosting.</p>
               </div>
               <span className="grid h-12 w-12 place-items-center rounded-2xl bg-cyan-400/10 text-cyan-200">
                 <Icons.Wand />
@@ -151,7 +202,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
             </div>
             <label className="mt-6 block">
               <FieldLabel>Topic</FieldLabel>
-              <input value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="Space, world history, video games..." className={inputClass} />
+              <input value={topic} onChange={(event) => setTopic(event.target.value)} maxLength={120} placeholder="Space, world history, video games..." className={inputClass} />
             </label>
             <div className="mt-5 grid gap-5 sm:grid-cols-3">
               <label>
@@ -168,7 +219,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
               </label>
               <label>
                 <FieldLabel>Tone</FieldLabel>
-                <select value={tone} onChange={(event) => setTone(event.target.value as QuizTone)} className={inputClass}>
+                <select value={tone} onChange={(event) => setTone(event.target.value as AIQuizTone)} className={inputClass}>
                   {tones.map((value) => <option key={value} value={value} className="bg-[#171321]">{value}</option>)}
                 </select>
               </label>
@@ -176,6 +227,11 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
             <button disabled={generating} className="glow-button focus-ring mt-7 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-violet-400 font-black text-black disabled:cursor-wait disabled:opacity-60">
               {generating ? "Generating draft..." : "Generate editable draft"}
             </button>
+            {generating && (
+              <button type="button" onClick={() => generationController.current?.abort()} className="focus-ring mt-3 min-h-11 w-full rounded-xl text-sm font-bold text-white/50 transition hover:bg-white/5 hover:text-white">
+                Cancel generation
+              </button>
+            )}
           </form>
         )}
 

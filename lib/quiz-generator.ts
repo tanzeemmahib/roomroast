@@ -1,5 +1,4 @@
 import { DEMO_QUIZZES } from "./quiz-data";
-import { makeId } from "./storage";
 import type { Difficulty, Quiz, QuizQuestion } from "./types";
 import { seededShuffle, stringSeed } from "./utils";
 
@@ -36,10 +35,13 @@ function tonePrompt(prompt: string, tone: QuizTone, index: number) {
   return prompt;
 }
 
-// Mock AI generator for the local demo. It uses deterministic quiz-data remixing
-// so the UI can be tested without an API key. Replace this with a real AI route
-// when RoomRoast gets backend generation.
-export function generateQuiz(options: GeneratorOptions): Quiz {
+function makeGeneratorId(prefix: string) {
+  return `${prefix}_${globalThis.crypto.randomUUID()}`;
+}
+
+// Explicit development/test fallback. Production generation never calls this
+// unless the server has verified AI_QUIZ_MOCK_FALLBACK in a non-production env.
+export function generateMockQuiz(options: GeneratorOptions): Quiz {
   const seed = Math.abs(stringSeed(`${options.topic}-${options.difficulty}-${options.tone}`));
   const categories = detectCategories(options.topic);
   const primary = DEMO_QUIZZES.flatMap((quiz) => (categories.includes(quiz.category) ? quiz.questions : []));
@@ -49,13 +51,13 @@ export function generateQuiz(options: GeneratorOptions): Quiz {
     .slice(0, options.questionCount)
     .map<QuizQuestion>((question, index) => ({
       ...question,
-      id: makeId("q"),
+      id: makeGeneratorId("q"),
       prompt: tonePrompt(question.prompt, options.tone, index),
       timeLimit: options.difficulty === "Easy" ? 18 : options.difficulty === "Hard" ? 12 : 15,
     }));
   const topic = options.topic.trim().replace(/\s+/g, " ");
   return {
-    id: makeId("quiz"),
+    id: makeGeneratorId("quiz"),
     title: `${topic} ${options.tone === "Menace" ? "Chaos" : options.tone === "Teacher Mode" ? "Study Set" : "Challenge"}`,
     description: `A ${options.difficulty.toLowerCase()} ${options.tone.toLowerCase()} quiz inspired by ${topic}, generated locally and ready to customize.`,
     category: categories[0] ?? "General Knowledge",

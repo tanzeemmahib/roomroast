@@ -17,6 +17,7 @@
   },
   "include": [
     "tests/**/*.test.ts",
+    "lib/ai-quiz/**/*.ts",
     "lib/home-contract.ts",
     "lib/loading.ts",
     "lib/multiplayer/contracts.ts",
