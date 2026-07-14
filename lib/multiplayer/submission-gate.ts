@@ -19,3 +19,19 @@ export function createSubmissionGate() {
     },
   };
 }
+
+export function createLatestRequestGuard() {
+  let latest = 0;
+  return {
+    begin() {
+      latest += 1;
+      return latest;
+    },
+    isCurrent(request: number) {
+      return request === latest;
+    },
+    invalidate() {
+      latest += 1;
+    },
+  };
+}

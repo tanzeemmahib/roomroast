@@ -3,8 +3,11 @@ import {
   isValidPlayerAvatarId,
   normalizeProductionRoomCode,
   parseLobbyStateRpcResponse,
+  parseLeaveRoomRpcResponse,
   parseLookupRoomRpcResponse,
   parseRoomLifecycleSessionResponse,
+  parseStartGameRpcResponse,
+  parseUpdateConnectionRpcResponse,
   PRODUCTION_ROOM_CODE_PATTERN,
   validateCreateRoomRpcInput,
 } from "./lifecycle-validation";
@@ -13,10 +16,17 @@ import {
   type CreateRoomRpcInput,
   type JoinRoomRpcInput,
   type LobbyStateRpcResponse,
+  type LeaveRoomRpcInput,
+  type LeaveRoomRpcResponse,
   type LookupRoomRpcResponse,
   type ReconnectPlayerRpcInput,
+  type RoomConnectionState,
   type RoomLifecycleRpcErrorCode,
   type RoomLifecycleSessionResponse,
+  type StartGameRpcInput,
+  type StartGameRpcResponse,
+  type UpdateConnectionRpcInput,
+  type UpdateConnectionRpcResponse,
 } from "./rpc-types";
 
 export type MultiplayerClientErrorCode =
@@ -210,6 +220,59 @@ export function createMultiplayerRoomClient(adapter: MultiplayerRpcAdapter | nul
         return parsed ? validValue(parsed) : invalidValue();
       });
     },
+
+    startGame(input: StartGameRpcInput) {
+      const code = normalizeProductionRoomCode(input.roomCode);
+      if (!PRODUCTION_ROOM_CODE_PATTERN.test(code) || input.expectedPhase !== "lobby") {
+        return Promise.resolve<MultiplayerClientResult<StartGameRpcResponse>>({
+          ok: false,
+          error: { code: "MULTIPLAYER_INVALID_REQUEST", retryable: false },
+        });
+      }
+      return execute("roomroast_start_game", {
+        p_room_code: code,
+        p_expected_phase: input.expectedPhase,
+      }, (value) => {
+        const parsed = parseStartGameRpcResponse(value);
+        return parsed && parsed.room.code === code ? validValue(parsed) : invalidValue();
+      });
+    },
+
+    leaveRoom(input: LeaveRoomRpcInput) {
+      const code = normalizeProductionRoomCode(input.roomCode);
+      if (!PRODUCTION_ROOM_CODE_PATTERN.test(code)) {
+        return Promise.resolve<MultiplayerClientResult<LeaveRoomRpcResponse>>({
+          ok: false,
+          error: { code: "MULTIPLAYER_INVALID_REQUEST", retryable: false },
+        });
+      }
+      return execute("roomroast_leave_room", { p_room_code: code }, (value) => {
+        const parsed = parseLeaveRoomRpcResponse(value);
+        return parsed && parsed.roomCode === code ? validValue(parsed) : invalidValue();
+      });
+    },
+
+    updateConnection(input: UpdateConnectionRpcInput) {
+      const code = normalizeProductionRoomCode(input.roomCode);
+      if (
+        !PRODUCTION_ROOM_CODE_PATTERN.test(code) ||
+        !(["connected", "disconnected"] as readonly RoomConnectionState[]).includes(input.connectionState)
+      ) {
+        return Promise.resolve<MultiplayerClientResult<UpdateConnectionRpcResponse>>({
+          ok: false,
+          error: { code: "MULTIPLAYER_INVALID_REQUEST", retryable: false },
+        });
+      }
+      return execute("roomroast_update_connection", {
+        p_room_code: code,
+        p_connection_state: input.connectionState,
+      }, (value) => {
+        const parsed = parseUpdateConnectionRpcResponse(value);
+        return parsed && parsed.roomCode === code && parsed.player.connectionState === input.connectionState
+          ? validValue(parsed)
+          : invalidValue();
+      });
+    },
   };
 }
 
@@ -273,6 +336,52 @@ export function reconcileLobbySession(
   };
 }
 
+export async function refreshMultiplayerLobby(
+  current: RestoredLobby,
+  client: MultiplayerRoomClient,
+): Promise<MultiplayerClientResult<RestoredLobby>> {
+  const lobby = await client.getLobbyState(current.lobby.room.code);
+  if (!lobby.ok) return lobby;
+  return reconcileLobbySession(current.session, lobby.data);
+}
+
+export function authoritativeStartInput(current: RestoredLobby): StartGameRpcInput | null {
+  const { room } = current.lobby;
+  if (
+    room.hostPlayerId !== current.currentPlayerId ||
+    room.status !== "open" ||
+    room.phase !== "lobby" ||
+    room.players.length < 2
+  ) {
+    return null;
+  }
+  return { roomCode: room.code, expectedPhase: room.phase };
+}
+
+export function applyStartGameResponse(
+  current: RestoredLobby,
+  response: StartGameRpcResponse,
+): MultiplayerClientResult<RestoredLobby> {
+  if (response.room.code !== current.lobby.room.code) {
+    return { ok: false, error: { code: "MULTIPLAYER_MALFORMED_RESPONSE", retryable: true } };
+  }
+  const lobby: LobbyStateRpcResponse = {
+    room: {
+      ...current.lobby.room,
+      status: response.room.status,
+      phase: response.room.phase,
+    },
+  };
+  return reconcileLobbySession(current.session, lobby);
+}
+
+export function leaveResponseMatchesCurrentPlayer(
+  current: RestoredLobby,
+  response: LeaveRoomRpcResponse,
+) {
+  return response.roomCode === current.lobby.room.code && response.playerId === current.currentPlayerId;
+}
+
 const inFlightRestorations = new Map<string, Promise<MultiplayerClientResult<RestoredLobby | null>>>();
 
 export function restoreMultiplayerLobby(
@@ -303,6 +412,61 @@ export function lobbyPlayerRole(playerId: string, currentPlayerId: string, hostP
   if (playerId === hostPlayerId) return "host" as const;
   if (playerId === currentPlayerId) return "current" as const;
   return "player" as const;
+}
+
+export const START_GAME_INTENTIONAL_ERRORS = [
+  "ROOMROAST_AUTH_REQUIRED",
+  "ROOMROAST_INVALID_START_REQUEST",
+  "ROOMROAST_ROOM_UNAVAILABLE",
+  "ROOMROAST_NOT_A_MEMBER",
+  "ROOMROAST_NOT_HOST",
+  "ROOMROAST_ROOM_CLOSED",
+  "ROOMROAST_ROOM_STARTED",
+  "ROOMROAST_NOT_ENOUGH_PLAYERS",
+  "ROOMROAST_INTERNAL_ERROR",
+] as const satisfies readonly RoomLifecycleRpcErrorCode[];
+
+export const LEAVE_ROOM_INTENTIONAL_ERRORS = [
+  "ROOMROAST_AUTH_REQUIRED",
+  "ROOMROAST_INVALID_LEAVE_REQUEST",
+  "ROOMROAST_ROOM_UNAVAILABLE",
+  "ROOMROAST_NOT_A_MEMBER",
+  "ROOMROAST_HOST_CANNOT_LEAVE",
+  "ROOMROAST_INTERNAL_ERROR",
+] as const satisfies readonly RoomLifecycleRpcErrorCode[];
+
+export const UPDATE_CONNECTION_INTENTIONAL_ERRORS = [
+  "ROOMROAST_AUTH_REQUIRED",
+  "ROOMROAST_INVALID_CONNECTION_REQUEST",
+  "ROOMROAST_ROOM_UNAVAILABLE",
+  "ROOMROAST_NOT_A_MEMBER",
+  "ROOMROAST_INTERNAL_ERROR",
+] as const satisfies readonly RoomLifecycleRpcErrorCode[];
+
+export function startGameErrorMessage(error: MultiplayerClientError) {
+  switch (error.code) {
+    case "ROOMROAST_NOT_HOST":
+      return "Only the verified room host can start this room.";
+    case "ROOMROAST_NOT_ENOUGH_PLAYERS":
+      return "At least two ready players are required to start.";
+    case "ROOMROAST_ROOM_STARTED":
+      return "This room has already been started.";
+    case "ROOMROAST_ROOM_CLOSED":
+      return "This room is closed and cannot be started.";
+    default:
+      return multiplayerErrorMessage(error);
+  }
+}
+
+export function leaveRoomErrorMessage(error: MultiplayerClientError) {
+  switch (error.code) {
+    case "ROOMROAST_HOST_CANNOT_LEAVE":
+      return "The host cannot leave while other players are active or after the room has started.";
+    case "ROOMROAST_NOT_A_MEMBER":
+      return "Your active room membership could not be confirmed.";
+    default:
+      return multiplayerErrorMessage(error);
+  }
 }
 
 export function multiplayerErrorMessage(error: MultiplayerClientError) {

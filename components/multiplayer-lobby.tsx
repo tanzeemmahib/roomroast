@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { Brand, TinyPill } from "@/components/brand";
 import { AnimatedNumber } from "@/components/ui/animated-number";
@@ -12,9 +13,15 @@ import {
   PRODUCTION_ROOM_CODE_PATTERN,
 } from "@/lib/multiplayer/lifecycle-validation";
 import {
+  applyStartGameResponse,
+  authoritativeStartInput,
+  leaveResponseMatchesCurrentPlayer,
+  leaveRoomErrorMessage,
   lobbyPlayerRole,
   multiplayerErrorMessage,
+  refreshMultiplayerLobby,
   restoreMultiplayerLobby,
+  startGameErrorMessage,
   type MultiplayerClientError,
   type RestoredLobby,
 } from "@/lib/multiplayer/room-client";
@@ -26,12 +33,16 @@ import {
   readMultiplayerReconnectHint,
   writeMultiplayerReconnectHint,
 } from "@/lib/multiplayer/reconnect-storage";
+import { createLatestRequestGuard, createSubmissionGate } from "@/lib/multiplayer/submission-gate";
 import { AVATARS, MODE_INFO } from "@/lib/quiz-data";
+import type { RoomConnectionState } from "@/lib/multiplayer/rpc-types";
 
 type LobbyLoadState =
   | { kind: "loading" }
   | { kind: "ready"; data: RestoredLobby }
   | { kind: "error"; error: MultiplayerClientError };
+
+type LobbyMutation = "starting" | "leaving" | "updating-presence" | "refreshing" | null;
 
 function RoomBackdrop({ children }: { children: React.ReactNode }) {
   return (
@@ -49,6 +60,7 @@ function avatarFor(id: string | null) {
 }
 
 export function MultiplayerLobby({ code: routeCode }: { code: string }) {
+  const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const authenticatedUserId = user?.id ?? null;
   const authProvider = user?.provider ?? null;
@@ -56,7 +68,25 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
   const [loadState, setLoadState] = useState<LobbyLoadState>({ kind: "loading" });
   const [retryKey, setRetryKey] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [mutation, setMutation] = useState<LobbyMutation>(null);
+  const [actionError, setActionError] = useState("");
+  const [presenceWarning, setPresenceWarning] = useState("");
   const copiedTimer = useRef<number | null>(null);
+  const mounted = useRef(false);
+  const redirecting = useRef(false);
+  const autoConnectedKey = useRef<string | null>(null);
+  const actionGate = useRef(createSubmissionGate()).current;
+  const refreshGuard = useRef(createLatestRequestGuard());
+
+  useEffect(() => {
+    const guard = refreshGuard.current;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      guard.invalidate();
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -122,9 +152,153 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
     };
   }, [authLoading, authenticatedUserId, authProvider, code, retryKey]);
 
-  useEffect(() => () => {
-    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+  const refreshAuthoritativeLobby = useCallback(async (current: RestoredLobby) => {
+    const request = refreshGuard.current.begin();
+    const result = await refreshMultiplayerLobby(current, multiplayerRoomClient);
+    if (!mounted.current || redirecting.current || !refreshGuard.current.isCurrent(request)) return null;
+    if (result.ok) setLoadState({ kind: "ready", data: result.data });
+    return result;
   }, []);
+
+  async function refreshLobby() {
+    if (loadState.kind !== "ready") return;
+    const current = loadState.data;
+    await actionGate.run(async () => {
+      if (!mounted.current || redirecting.current) return;
+      setMutation("refreshing");
+      setActionError("");
+      try {
+        const result = await refreshAuthoritativeLobby(current);
+        if (result && !result.ok) setActionError(multiplayerErrorMessage(result.error));
+      } finally {
+        if (mounted.current && !redirecting.current) setMutation(null);
+      }
+    });
+  }
+
+  async function startRoom() {
+    if (loadState.kind !== "ready") return;
+    const current = loadState.data;
+    const input = authoritativeStartInput(current);
+    if (!input) {
+      setActionError(
+        !current.isHost
+          ? "Only the verified room host can start this room."
+          : current.lobby.room.players.length < 2
+            ? "At least two players are required to start."
+            : "This room cannot be started from its current authoritative state.",
+      );
+      return;
+    }
+
+    await actionGate.run(async () => {
+      if (!mounted.current || redirecting.current) return;
+      setMutation("starting");
+      setActionError("");
+      try {
+        const started = await multiplayerRoomClient.startGame(input);
+        if (!mounted.current || redirecting.current) return;
+        if (!started.ok) {
+          setActionError(startGameErrorMessage(started.error));
+          return;
+        }
+
+        const applied = applyStartGameResponse(current, started.data);
+        if (!applied.ok) {
+          setActionError(multiplayerErrorMessage(applied.error));
+          return;
+        }
+        setLoadState({ kind: "ready", data: applied.data });
+        const refreshed = await refreshAuthoritativeLobby(applied.data);
+        if (refreshed && !refreshed.ok) {
+          setActionError("The room started securely, but its latest lobby details could not be refreshed yet.");
+        }
+      } finally {
+        if (mounted.current && !redirecting.current) setMutation(null);
+      }
+    });
+  }
+
+  async function leaveRoom() {
+    if (loadState.kind !== "ready") return;
+    const current = loadState.data;
+    await actionGate.run(async () => {
+      if (!mounted.current || redirecting.current) return;
+      setMutation("leaving");
+      setActionError("");
+      try {
+        const left = await multiplayerRoomClient.leaveRoom({ roomCode: current.lobby.room.code });
+        if (!mounted.current || redirecting.current) return;
+        if (!left.ok) {
+          setActionError(leaveRoomErrorMessage(left.error));
+          return;
+        }
+        if (!leaveResponseMatchesCurrentPlayer(current, left.data)) {
+          setActionError("The room returned an invalid leave confirmation. Your session was preserved.");
+          return;
+        }
+
+        redirecting.current = true;
+        refreshGuard.current.invalidate();
+        clearMultiplayerReconnectHint(current.lobby.room.code, getBrowserReconnectStorage());
+        router.push("/join");
+      } finally {
+        if (mounted.current && !redirecting.current) setMutation(null);
+      }
+    });
+  }
+
+  const updatePresence = useCallback(async (
+    current: RestoredLobby,
+    connectionState: RoomConnectionState,
+    automatic = false,
+  ) => {
+    await actionGate.run(async () => {
+      if (!mounted.current || redirecting.current) return;
+      setMutation("updating-presence");
+      if (!automatic) setPresenceWarning("");
+      try {
+        const updated = await multiplayerRoomClient.updateConnection({
+          roomCode: current.lobby.room.code,
+          connectionState,
+        });
+        if (!mounted.current || redirecting.current) return;
+        if (!updated.ok) {
+          setPresenceWarning(multiplayerErrorMessage(updated.error));
+          return;
+        }
+        if (updated.data.player.id !== current.currentPlayerId) {
+          setPresenceWarning("The connection update could not be reconciled with your participant session.");
+          return;
+        }
+        const refreshed = await refreshAuthoritativeLobby(current);
+        if (refreshed && !refreshed.ok) {
+          setPresenceWarning("Your presence changed, but the latest player list could not be refreshed yet.");
+        }
+      } finally {
+        if (mounted.current && !redirecting.current) setMutation(null);
+      }
+    });
+  }, [actionGate, refreshAuthoritativeLobby]);
+
+  useEffect(() => {
+    if (loadState.kind !== "ready") return;
+    const current = loadState.data;
+    const player = current.lobby.room.players.find((candidate) => candidate.id === current.currentPlayerId);
+    if (!player) return;
+    const key = `${current.lobby.room.code}:${current.currentPlayerId}`;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active || autoConnectedKey.current === key) return;
+      autoConnectedKey.current = key;
+      if (player.connectionState === "disconnected") {
+        void updatePresence(current, "connected", true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadState, updatePresence]);
 
   async function copyCode() {
     try {
@@ -191,6 +365,10 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
   const { lobby, currentPlayerId, isHost } = loadState.data;
   const room = lobby.room;
   const mode = MODE_INFO[room.settings.mode];
+  const currentPlayer = room.players.find((player) => player.id === currentPlayerId);
+  const startInput = authoritativeStartInput(loadState.data);
+  const startedAwaitingGameplay = room.status === "in_progress" && room.phase === "lobby";
+  const controlsDisabled = mutation !== null;
 
   return (
     <RoomBackdrop>
@@ -224,9 +402,17 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
             <LobbyRule label="Late join" value={room.settings.allowLateJoin ? "On" : "Off"} />
           </div>
           <div className="mx-auto mt-8 max-w-md rounded-2xl border border-violet-400/20 bg-violet-400/8 p-5 text-left lg:mx-0">
-            <p className="font-black">{isHost ? "Your host identity is verified." : "Your membership is verified."}</p>
+            <p className="font-black">
+              {startedAwaitingGameplay
+                ? "The game was started securely."
+                : isHost
+                  ? "Your host identity is verified."
+                  : "Your membership is verified."}
+            </p>
             <p className="mt-1 text-sm text-white/45">
-              This checkpoint loads the authoritative lobby. Game controls arrive in the next secure lifecycle step.
+              {startedAwaitingGameplay
+                ? "RoomRoast is preparing gameplay. No timer or question has started yet."
+                : "Room controls use the authoritative backend lobby and verified participant identity."}
             </p>
           </div>
         </section>
@@ -267,8 +453,83 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
               );
             })}
           </div>
-          <div className="mt-5 flex items-center gap-2 rounded-2xl border border-white/8 bg-black/15 p-3 text-xs text-white/38">
-            <Icons.RotateCcw size={14} /> Refresh this page to load newly joined players until realtime is enabled.
+
+          <div className="mt-6 rounded-2xl border border-white/8 bg-black/15 p-4">
+            {startedAwaitingGameplay ? (
+              <div role="status" className="rounded-xl border border-teal-300/20 bg-teal-300/8 p-4 text-sm text-teal-100">
+                <strong className="block">Game started — preparing the secure gameplay handoff.</strong>
+                <span className="mt-1 block text-teal-50/55">This lobby will not fabricate questions, timers, or scores.</span>
+              </div>
+            ) : isHost && room.status === "open" && room.phase === "lobby" ? (
+              <div>
+                <button
+                  type="button"
+                  onClick={startRoom}
+                  disabled={controlsDisabled || !startInput}
+                  className="glow-button focus-ring min-h-14 w-full rounded-xl bg-gradient-to-r from-orange-500 to-yellow-300 px-5 font-black text-[#1b0d08] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {mutation === "starting" ? "Starting securely..." : "Start game"}
+                </button>
+                {!startInput && room.players.length < 2 && (
+                  <p className="mt-2 text-xs text-white/38">At least two active players are required.</p>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/8 bg-white/[.035] p-4 text-sm text-white/50">
+                {room.status === "open" && room.phase === "lobby"
+                  ? "Waiting for the verified host to start the room."
+                  : "Room controls are unavailable in the current authoritative state."}
+              </div>
+            )}
+
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={refreshLobby}
+                disabled={controlsDisabled}
+                className="focus-ring min-h-12 rounded-xl border border-white/10 bg-white/5 px-3 text-sm font-black text-white/70 transition hover:bg-white/8 disabled:cursor-wait disabled:opacity-45"
+              >
+                {mutation === "refreshing" ? "Refreshing..." : "Refresh lobby"}
+              </button>
+              <button
+                type="button"
+                onClick={() => currentPlayer && updatePresence(
+                  loadState.data,
+                  currentPlayer.connectionState === "connected" ? "disconnected" : "connected",
+                )}
+                disabled={controlsDisabled || !currentPlayer}
+                className="focus-ring min-h-12 rounded-xl border border-teal-300/18 bg-teal-300/8 px-3 text-sm font-black text-teal-100 transition hover:bg-teal-300/12 disabled:cursor-wait disabled:opacity-45"
+              >
+                {mutation === "updating-presence"
+                  ? "Updating..."
+                  : currentPlayer?.connectionState === "connected"
+                    ? "Mark away"
+                    : "Mark connected"}
+              </button>
+              <button
+                type="button"
+                onClick={leaveRoom}
+                disabled={controlsDisabled}
+                className="focus-ring min-h-12 rounded-xl border border-red-300/18 bg-red-400/8 px-3 text-sm font-black text-red-100 transition hover:bg-red-400/12 disabled:cursor-wait disabled:opacity-45"
+              >
+                {mutation === "leaving" ? "Leaving..." : "Leave room"}
+              </button>
+            </div>
+
+            {actionError && (
+              <div role="alert" className="mt-3 rounded-xl border border-red-300/24 bg-red-400/10 p-3 text-sm font-semibold text-red-100">
+                {actionError}
+              </div>
+            )}
+            {presenceWarning && (
+              <div role="status" className="mt-3 rounded-xl border border-yellow-300/20 bg-yellow-300/8 p-3 text-sm text-yellow-100/80">
+                {presenceWarning}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 flex items-center gap-2 rounded-2xl border border-white/8 bg-black/15 p-3 text-xs text-white/38">
+            <Icons.RotateCcw size={14} /> Use Refresh lobby to load other players&apos; changes until realtime is enabled.
           </div>
         </section>
       </div>
