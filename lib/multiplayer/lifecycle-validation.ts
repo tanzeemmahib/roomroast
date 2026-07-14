@@ -3,6 +3,8 @@ import type {
   CreateRoomRpcInput,
   LeaveRoomRpcResponse,
   LobbyStateRpcResponse,
+  LookupRoomRpcResponse,
+  RoomLifecycleSessionResponse,
   RoomroastPrivateQuestionInput,
   RoomroastPublicQuestionInput,
   StartGameRpcResponse,
@@ -190,6 +192,10 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+function isNullableNonNegativeInteger(value: unknown): value is number | null {
+  return value === null || isNonNegativeInteger(value);
+}
+
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]) {
   return Object.keys(value).every((key) => keys.includes(key));
 }
@@ -200,6 +206,164 @@ function isTimestampOrNull(value: unknown): value is string | null {
     /^\d{4}-\d{2}-\d{2}T/.test(value) &&
     !Number.isNaN(Date.parse(value))
   );
+}
+
+function hasValidSessionPlayer(value: unknown) {
+  if (!isRecord(value)) return false;
+  if (!hasOnlyKeys(value, [
+    "id", "nickname", "avatarId", "bot", "ready", "score", "streak", "bestStreak",
+    "correctCount", "totalResponseMs", "lastGain", "lastMessage", "joinedAt",
+  ])) return false;
+  return (
+    typeof value.id === "string" &&
+    uuidPattern.test(value.id) &&
+    typeof value.nickname === "string" &&
+    value.nickname.trim().length >= 2 &&
+    value.nickname.trim().length <= 18 &&
+    isValidPlayerAvatarId(value.avatarId) &&
+    typeof value.bot === "boolean" &&
+    typeof value.ready === "boolean" &&
+    isNonNegativeInteger(value.score) &&
+    isNonNegativeInteger(value.streak) &&
+    isNonNegativeInteger(value.bestStreak) &&
+    isNonNegativeInteger(value.correctCount) &&
+    isNonNegativeInteger(value.totalResponseMs) &&
+    isNonNegativeInteger(value.lastGain) &&
+    typeof value.lastMessage === "string" &&
+    value.lastMessage.length <= 2000 &&
+    isNonNegativeInteger(value.joinedAt)
+  );
+}
+
+function hasValidOwnAnswer(value: unknown) {
+  if (value === null) return true;
+  if (!isRecord(value) || !hasOnlyKeys(value, ["choiceIndex", "answeredAt", "responseMs"])) return false;
+  return (
+    isNonNegativeInteger(value.choiceIndex) &&
+    value.choiceIndex <= 3 &&
+    isNonNegativeInteger(value.answeredAt) &&
+    isNonNegativeInteger(value.responseMs)
+  );
+}
+
+function hasValidPublicQuestionResponse(value: unknown) {
+  if (value === null) return true;
+  if (!isRecord(value) || !hasOnlyKeys(value, ["roomId", "questionIndex", "prompt", "choices", "timeLimit", "media"])) {
+    return false;
+  }
+  if (
+    typeof value.roomId !== "string" ||
+    !uuidPattern.test(value.roomId) ||
+    !isNonNegativeInteger(value.questionIndex) ||
+    typeof value.prompt !== "string" ||
+    value.prompt.trim().length < 1 ||
+    value.prompt.length > 500 ||
+    !Array.isArray(value.choices) ||
+    value.choices.length !== 4 ||
+    !value.choices.every((choice) => typeof choice === "string" && choice.trim().length >= 1 && choice.length <= 200) ||
+    !isNonNegativeInteger(value.timeLimit) ||
+    value.timeLimit < 1 ||
+    value.timeLimit > 300
+  ) {
+    return false;
+  }
+  if (value.media === null) return true;
+  if (!isRecord(value.media) || !hasOnlyKeys(value.media, ["kind", "url", "alt"])) return false;
+  return (
+    typeof value.media.kind === "string" &&
+    ["image", "audio", "video"].includes(value.media.kind) &&
+    typeof value.media.url === "string" &&
+    value.media.url.length >= 1 &&
+    value.media.url.length <= 2048 &&
+    /^(https:\/\/|\/)/.test(value.media.url) &&
+    (value.media.alt === undefined || (typeof value.media.alt === "string" && value.media.alt.length <= 500))
+  );
+}
+
+export function parseRoomLifecycleSessionResponse(value: unknown): RoomLifecycleSessionResponse | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["transport", "actor", "room"])) return null;
+  if (value.transport !== "supabase" || !isRecord(value.actor) || !isRecord(value.room)) return null;
+  if (!hasOnlyKeys(value.actor, ["authUserId", "clientSessionId", "playerId", "isHost"])) return null;
+  if (
+    typeof value.actor.authUserId !== "string" ||
+    !uuidPattern.test(value.actor.authUserId) ||
+    typeof value.actor.clientSessionId !== "string" ||
+    value.actor.clientSessionId.length < 8 ||
+    value.actor.clientSessionId.length > 200 ||
+    typeof value.actor.playerId !== "string" ||
+    !uuidPattern.test(value.actor.playerId) ||
+    typeof value.actor.isHost !== "boolean"
+  ) {
+    return null;
+  }
+
+  const room = value.room;
+  if (!hasOnlyKeys(room, [
+    "code", "createdAt", "updatedAt", "quizId", "quizTitle", "phase", "settings", "players",
+    "currentQuestion", "questionStartedAt", "pausedRemainingMs", "resultSaved", "answerCount",
+    "myAnswer", "currentQuestionData", "revealedAnswer",
+  ])) return null;
+  if (
+    typeof room.code !== "string" ||
+    !PRODUCTION_ROOM_CODE_PATTERN.test(room.code) ||
+    !isNonNegativeInteger(room.createdAt) ||
+    !isNonNegativeInteger(room.updatedAt) ||
+    typeof room.quizId !== "string" ||
+    room.quizId.trim().length < 1 ||
+    room.quizId.length > 120 ||
+    typeof room.quizTitle !== "string" ||
+    room.quizTitle.trim().length < 1 ||
+    room.quizTitle.length > 160 ||
+    typeof room.phase !== "string" ||
+    !roomPhases.has(room.phase) ||
+    !isRecord(room.settings) ||
+    !hasOnlyKeys(room.settings, roomSettingKeys) ||
+    typeof room.settings.quizId !== "string" ||
+    room.settings.quizId !== room.quizId ||
+    !hasValidRoomSettings(room.settings as RoomSettings) ||
+    !Array.isArray(room.players) ||
+    room.players.length < 1 ||
+    !room.players.every(hasValidSessionPlayer) ||
+    !isNonNegativeInteger(room.currentQuestion) ||
+    !isNullableNonNegativeInteger(room.questionStartedAt) ||
+    !isNullableNonNegativeInteger(room.pausedRemainingMs) ||
+    typeof room.resultSaved !== "boolean" ||
+    !isNonNegativeInteger(room.answerCount) ||
+    !hasValidOwnAnswer(room.myAnswer) ||
+    !hasValidPublicQuestionResponse(room.currentQuestionData) ||
+    room.revealedAnswer !== null
+  ) {
+    return null;
+  }
+
+  const playerIds = room.players.map((player) => (player as { id: string }).id);
+  if (new Set(playerIds).size !== playerIds.length || !playerIds.includes(value.actor.playerId)) return null;
+  return value as RoomLifecycleSessionResponse;
+}
+
+export function parseLookupRoomRpcResponse(value: unknown): LookupRoomRpcResponse | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, [
+    "code", "status", "phase", "joinable", "joinStatus", "playerCount", "maxPlayers",
+  ])) return null;
+  if (
+    typeof value.code !== "string" ||
+    !PRODUCTION_ROOM_CODE_PATTERN.test(value.code) ||
+    typeof value.status !== "string" ||
+    !roomLifecycleStatuses.has(value.status) ||
+    typeof value.phase !== "string" ||
+    !roomPhases.has(value.phase) ||
+    typeof value.joinable !== "boolean" ||
+    typeof value.joinStatus !== "string" ||
+    !["joinable", "full", "closed", "started"].includes(value.joinStatus) ||
+    value.joinable !== (value.joinStatus === "joinable") ||
+    !isNonNegativeInteger(value.playerCount) ||
+    !isNonNegativeInteger(value.maxPlayers) ||
+    value.maxPlayers < 2 ||
+    value.maxPlayers > 20
+  ) {
+    return null;
+  }
+  return value as LookupRoomRpcResponse;
 }
 
 export function parseLobbyStateRpcResponse(value: unknown): LobbyStateRpcResponse | null {

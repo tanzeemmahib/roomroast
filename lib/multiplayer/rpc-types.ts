@@ -10,7 +10,10 @@ export type RoomroastPublicQuestionInput = Omit<RoomroastPublicQuestion, "roomId
 export type RoomroastPrivateQuestionInput = Omit<RoomroastPrivateQuestion, "roomId">;
 export type SupabaseMultiplayerRoomSession = Extract<MultiplayerRoomSession, { transport: "supabase" }>;
 export type RoomLifecycleSessionResponse = Omit<SupabaseMultiplayerRoomSession, "room"> & {
-  room: Omit<ParticipantReadableRoom, "revealedAnswer"> & { revealedAnswer: null };
+  room: Omit<ParticipantReadableRoom, "pausedRemainingMs" | "revealedAnswer"> & {
+    pausedRemainingMs: number | null;
+    revealedAnswer: null;
+  };
 };
 
 export type CreateRoomRpcInput = {
@@ -26,7 +29,7 @@ export type CreateRoomRpcInput = {
 export type LookupRoomRpcResponse = {
   code: string;
   status: RoomLifecyclePublicStatus;
-  phase: string;
+  phase: RoomPhase;
   joinable: boolean;
   joinStatus: "joinable" | "full" | "closed" | "started";
   playerCount: number;
@@ -121,30 +124,32 @@ export type UpdateConnectionRpcResponse = {
   };
 };
 
-export type RoomLifecycleRpcErrorCode =
-  | "ROOMROAST_AUTH_REQUIRED"
-  | "ROOMROAST_INVALID_CREATE_REQUEST"
-  | "ROOMROAST_INVALID_QUIZ"
-  | "ROOMROAST_CODE_GENERATION_FAILED"
-  | "ROOMROAST_INVALID_CODE"
-  | "ROOMROAST_INVALID_JOIN_REQUEST"
-  | "ROOMROAST_INVALID_RECONNECT_REQUEST"
-  | "ROOMROAST_INVALID_START_REQUEST"
-  | "ROOMROAST_INVALID_LEAVE_REQUEST"
-  | "ROOMROAST_INVALID_CONNECTION_REQUEST"
-  | "ROOMROAST_ROOM_UNAVAILABLE"
-  | "ROOMROAST_ROOM_NOT_FOUND"
-  | "ROOMROAST_ROOM_CLOSED"
-  | "ROOMROAST_ROOM_STARTED"
-  | "ROOMROAST_ROOM_FULL"
-  | "ROOMROAST_NICKNAME_TAKEN"
-  | "ROOMROAST_SESSION_CONFLICT"
-  | "ROOMROAST_NOT_A_MEMBER"
-  | "ROOMROAST_NOT_HOST"
-  | "ROOMROAST_NOT_ENOUGH_PLAYERS"
-  | "ROOMROAST_HOST_CANNOT_LEAVE"
-  | "ROOMROAST_HOST_PLAYER_UNAVAILABLE"
-  | "ROOMROAST_INTERNAL_ERROR";
+export const ROOM_LIFECYCLE_RPC_ERROR_CODES = [
+  "ROOMROAST_AUTH_REQUIRED",
+  "ROOMROAST_INVALID_CREATE_REQUEST",
+  "ROOMROAST_INVALID_QUIZ",
+  "ROOMROAST_CODE_GENERATION_FAILED",
+  "ROOMROAST_INVALID_CODE",
+  "ROOMROAST_INVALID_JOIN_REQUEST",
+  "ROOMROAST_INVALID_RECONNECT_REQUEST",
+  "ROOMROAST_INVALID_START_REQUEST",
+  "ROOMROAST_INVALID_LEAVE_REQUEST",
+  "ROOMROAST_INVALID_CONNECTION_REQUEST",
+  "ROOMROAST_ROOM_UNAVAILABLE",
+  "ROOMROAST_ROOM_NOT_FOUND",
+  "ROOMROAST_ROOM_CLOSED",
+  "ROOMROAST_ROOM_STARTED",
+  "ROOMROAST_ROOM_FULL",
+  "ROOMROAST_NICKNAME_TAKEN",
+  "ROOMROAST_SESSION_CONFLICT",
+  "ROOMROAST_NOT_A_MEMBER",
+  "ROOMROAST_NOT_HOST",
+  "ROOMROAST_NOT_ENOUGH_PLAYERS",
+  "ROOMROAST_HOST_CANNOT_LEAVE",
+  "ROOMROAST_HOST_PLAYER_UNAVAILABLE",
+  "ROOMROAST_INTERNAL_ERROR",
+] as const;
+export type RoomLifecycleRpcErrorCode = (typeof ROOM_LIFECYCLE_RPC_ERROR_CODES)[number];
 
 export type RoomLifecycleRpcMap = {
   roomroast_create_room: {

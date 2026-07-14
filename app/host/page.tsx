@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PageShell, FieldLabel } from "@/components/page-shell";
 import { ThemeSelector } from "@/components/theme-selector";
@@ -8,8 +8,16 @@ import { useTheme } from "@/components/theme-provider";
 import { TinyPill } from "@/components/brand";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Icons } from "@/components/ui/icons";
+import { useAuth } from "@/hooks/useAuth";
+import { multiplayerRoomClient } from "@/lib/multiplayer/browser-room-client";
+import { buildCreateRoomRpcInput, multiplayerErrorMessage } from "@/lib/multiplayer/room-client";
+import {
+  getBrowserReconnectStorage,
+  writeMultiplayerReconnectHint,
+} from "@/lib/multiplayer/reconnect-storage";
+import { createSubmissionGate } from "@/lib/multiplayer/submission-gate";
 import { DEMO_QUIZZES, MODE_INFO } from "@/lib/quiz-data";
-import { botOptionLabel, createDemoRoom, createRoom, getQuizzes } from "@/lib/storage";
+import { botOptionLabel, createDemoRoom, getQuizzes } from "@/lib/storage";
 import type { BotOption, GameMode, Quiz, RoastIntensity, RoomSettings } from "@/lib/types";
 
 const timeOptions = [10, 15, 20, 30];
@@ -59,6 +67,7 @@ function ModeCard({
 
 export default function HostPage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const { theme, setTheme } = useTheme();
   const [quizzes, setQuizzes] = useState<Quiz[]>(DEMO_QUIZZES);
   const [quizId, setQuizId] = useState("general-knowledge");
@@ -71,8 +80,14 @@ export default function HostPage() {
   const [allowLateJoin, setAllowLateJoin] = useState(true);
   const [botOption, setBotOption] = useState<BotOption>("auto");
   const [launching, setLaunching] = useState<"room" | "demo" | null>(null);
+  const [launchError, setLaunchError] = useState("");
+  const launchGate = useRef(createSubmissionGate()).current;
+  const mounted = useRef(false);
+  const requestId = useRef<string | null>(null);
+  const clientSessionId = useRef<string | null>(null);
 
   useEffect(() => {
+    mounted.current = true;
     const params = new URLSearchParams(window.location.search);
     const requestedQuiz = params.get("quiz");
     const requestedMode = params.get("mode") as GameMode | null;
@@ -81,7 +96,10 @@ export default function HostPage() {
       if (requestedQuiz) setQuizId(requestedQuiz);
       if (requestedMode && requestedMode in MODE_INFO) setMode(requestedMode);
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   const selected = useMemo(
@@ -104,11 +122,51 @@ export default function HostPage() {
       }
     : null;
 
-  function launch(kind: "room" | "demo") {
-    if (!settings) return;
-    setLaunching(kind);
-    const room = kind === "demo" ? createDemoRoom(settings) : createRoom(settings);
-    router.push(`/room/${room.code}?host=1`);
+  async function launch(kind: "room" | "demo") {
+    if (!settings || !selected) return;
+    await launchGate.run(async () => {
+      setLaunchError("");
+      setLaunching(kind);
+
+      if (kind === "demo") {
+        const room = createDemoRoom(settings);
+        router.push(`/room/${room.code}?demo=1`);
+        return;
+      }
+
+      if (authLoading || !user || user.provider !== "supabase") {
+        setLaunchError("Sign in with your RoomRoast account to create a real multiplayer room.");
+        setLaunching(null);
+        return;
+      }
+
+      requestId.current ??= crypto.randomUUID();
+      clientSessionId.current ??= crypto.randomUUID();
+      const result = await multiplayerRoomClient.createRoom(buildCreateRoomRpcInput({
+        quiz: selected,
+        settings,
+        requestId: requestId.current,
+        clientSessionId: clientSessionId.current,
+      }));
+      if (!mounted.current) return;
+      if (!result.ok) {
+        setLaunchError(multiplayerErrorMessage(result.error));
+        setLaunching(null);
+        return;
+      }
+
+      const playerId = result.data.actor.playerId;
+      if (!playerId) {
+        setLaunchError("The room was created but its participant identity could not be verified. Please retry.");
+        setLaunching(null);
+        return;
+      }
+      writeMultiplayerReconnectHint({
+        roomCode: result.data.room.code,
+        clientSessionId: result.data.actor.clientSessionId,
+      }, getBrowserReconnectStorage());
+      router.push(`/room/${result.data.room.code}`);
+    });
   }
 
   return (
@@ -323,7 +381,7 @@ export default function HostPage() {
                 <button
                   type="button"
                   onClick={() => launch("room")}
-                  disabled={Boolean(launching) || !settings}
+                  disabled={Boolean(launching) || !settings || authLoading}
                   className="glow-button focus-ring flex min-h-16 items-center justify-center gap-3 rounded-[18px] bg-gradient-to-r from-orange-500 to-yellow-300 px-5 text-lg font-black text-[#1b0d08] shadow-[0_14px_34px_rgba(255,107,53,.18)] disabled:cursor-wait disabled:opacity-55"
                 >
                   {launching === "room" ? "Creating lobby..." : `Create room with ${selected?.title ?? "quiz"}`}
@@ -338,6 +396,11 @@ export default function HostPage() {
                   {launching === "demo" ? "Loading demo..." : "Try demo room"}
                 </button>
               </div>
+              {launchError && (
+                <div role="alert" className="mt-4 rounded-[18px] border border-red-300/28 bg-red-400/10 p-4 text-sm font-semibold text-red-100">
+                  {launchError}
+                </div>
+              )}
             </section>
           </div>
         </section>

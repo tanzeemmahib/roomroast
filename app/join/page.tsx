@@ -1,15 +1,29 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PageShell, FieldLabel, inputClass } from "@/components/page-shell";
 import { TinyPill } from "@/components/brand";
 import { Icons } from "@/components/ui/icons";
+import { useAuth } from "@/hooks/useAuth";
+import {
+  normalizeProductionRoomCode,
+  PRODUCTION_ROOM_CODE_PATTERN,
+} from "@/lib/multiplayer/lifecycle-validation";
+import { multiplayerRoomClient } from "@/lib/multiplayer/browser-room-client";
+import { multiplayerErrorMessage } from "@/lib/multiplayer/room-client";
+import {
+  clearMultiplayerReconnectHint,
+  createMultiplayerClientSessionId,
+  getBrowserReconnectStorage,
+  readMultiplayerReconnectHint,
+  writeMultiplayerReconnectHint,
+} from "@/lib/multiplayer/reconnect-storage";
+import { createSubmissionGate } from "@/lib/multiplayer/submission-gate";
 import { AVATARS } from "@/lib/quiz-data";
 import {
   LANDING_DEMO_CODE,
   ensureLandingDemoRoom,
-  getRoom,
   getSessionId,
   joinRoom,
   validateRoomCode,
@@ -19,24 +33,35 @@ type JoinState = "idle" | "joining" | "joined" | "error";
 
 export default function JoinPage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const [code, setCode] = useState("");
   const [nickname, setNickname] = useState("");
   const [avatarId, setAvatarId] = useState(AVATARS[0].id);
   const [error, setError] = useState("");
   const [state, setState] = useState<JoinState>("idle");
+  const submitGate = useRef(createSubmissionGate()).current;
+  const mounted = useRef(false);
 
   useEffect(() => {
+    mounted.current = true;
     const queryCode = new URLSearchParams(window.location.search).get("code");
-    if (!queryCode) return;
+    if (!queryCode) {
+      return () => {
+        mounted.current = false;
+      };
+    }
     const timer = window.setTimeout(() => setCode(queryCode.toUpperCase()), 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   const codeValidation = useMemo(() => validateRoomCode(code), [code]);
   const cleanCode = codeValidation.code;
   const codeLooksValid = codeValidation.valid;
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
     setState("idle");
@@ -66,28 +91,116 @@ export default function JoinPage() {
       setState("error");
       return;
     }
-    if (cleanCode === LANDING_DEMO_CODE) ensureLandingDemoRoom();
-    if (!getRoom(cleanCode)) {
-      setError("Room not found. Check the code and try again.");
-      setState("error");
-      return;
-    }
+    await submitGate.run(async () => {
+      setState("joining");
+      if (cleanCode === LANDING_DEMO_CODE) {
+        if (!ensureLandingDemoRoom()) {
+          setError("The local demo room could not be opened in this browser.");
+          setState("error");
+          return;
+        }
+        const result = joinRoom(cleanCode, {
+          id: getSessionId("player", cleanCode),
+          nickname: nickname.trim().slice(0, 18),
+          avatarId,
+        });
+        if (result.error) {
+          setError(result.error);
+          setState("error");
+          return;
+        }
+        setState("joined");
+        router.push(`/room/${cleanCode}`);
+        return;
+      }
 
-    setState("joining");
-    window.setTimeout(() => {
-      const result = joinRoom(cleanCode, {
-        id: getSessionId("player", cleanCode),
-        nickname: nickname.trim().slice(0, 18),
-        avatarId,
-      });
-      if (result.error) {
-        setError(result.error);
+      const productionCode = normalizeProductionRoomCode(cleanCode);
+      if (!PRODUCTION_ROOM_CODE_PATTERN.test(productionCode)) {
+        setError("That code is not a valid real multiplayer room code.");
         setState("error");
         return;
       }
+      if (authLoading || !user || user.provider !== "supabase") {
+        setError("Sign in with your RoomRoast account to join a real multiplayer room.");
+        setState("error");
+        return;
+      }
+
+      const reconnectStorage = getBrowserReconnectStorage();
+      const existingHint = readMultiplayerReconnectHint(productionCode, reconnectStorage);
+      let clientSessionId = existingHint?.clientSessionId ?? createMultiplayerClientSessionId();
+      if (existingHint) {
+        const reconnect = await multiplayerRoomClient.reconnectPlayer({
+          roomCode: productionCode,
+          clientSessionId,
+        });
+        if (!mounted.current) return;
+        if (!reconnect.ok) {
+          setError(multiplayerErrorMessage(reconnect.error));
+          setState("error");
+          return;
+        }
+        if (reconnect.data?.actor.playerId) {
+          writeMultiplayerReconnectHint({
+            roomCode: reconnect.data.room.code,
+            clientSessionId: reconnect.data.actor.clientSessionId,
+          }, reconnectStorage);
+          setState("joined");
+          router.push(`/room/${reconnect.data.room.code}`);
+          return;
+        }
+        clearMultiplayerReconnectHint(productionCode, reconnectStorage);
+        clientSessionId = createMultiplayerClientSessionId();
+      }
+
+      const lookup = await multiplayerRoomClient.lookupRoom(productionCode);
+      if (!mounted.current) return;
+      if (!lookup.ok) {
+        setError(multiplayerErrorMessage(lookup.error));
+        setState("error");
+        return;
+      }
+      if (!lookup.data) {
+        setError("Room not found. Check the code and try again.");
+        setState("error");
+        return;
+      }
+      if (!lookup.data.joinable) {
+        setError(
+          lookup.data.joinStatus === "full"
+            ? "That room is already full."
+            : lookup.data.joinStatus === "started"
+              ? "That room has already started."
+              : "That room is closed.",
+        );
+        setState("error");
+        return;
+      }
+
+      const joined = await multiplayerRoomClient.joinRoom({
+        roomCode: lookup.data.code,
+        clientSessionId,
+        displayName: nickname.trim().slice(0, 18),
+        avatarId,
+      });
+      if (!mounted.current) return;
+      if (!joined.ok) {
+        setError(multiplayerErrorMessage(joined.error));
+        setState("error");
+        return;
+      }
+      if (!joined.data.actor.playerId) {
+        setError("The room joined, but your participant identity could not be verified.");
+        setState("error");
+        return;
+      }
+      writeMultiplayerReconnectHint({
+        roomCode: joined.data.room.code,
+        clientSessionId: joined.data.actor.clientSessionId,
+      }, reconnectStorage);
       setState("joined");
-      window.setTimeout(() => router.push(`/room/${cleanCode}`), 260);
-    }, 320);
+      router.push(`/room/${joined.data.room.code}`);
+    });
   }
 
   return (
@@ -104,7 +217,7 @@ export default function JoinPage() {
 
           <form onSubmit={submit} className="mt-8 rounded-[28px] border border-white/12 bg-[#0d101a] p-5 shadow-[0_22px_70px_rgba(0,0,0,.32)] sm:p-7" noValidate>
             <div className="mb-6 rounded-[22px] border border-teal-300/18 bg-teal-300/8 p-4 text-sm leading-relaxed text-teal-50/76">
-              Demo mode uses this browser for room sync. Open the invite in another tab to simulate multiplayer.
+              RR-482 is the local browser demo. Six-character room codes use signed-in backend multiplayer.
             </div>
 
             <label className="block">
