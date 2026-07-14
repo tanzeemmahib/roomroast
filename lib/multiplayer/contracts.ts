@@ -5,8 +5,12 @@ import type { ParticipantReadableRoom } from "./public-question-types";
 import type {
   CreateRoomRpcInput,
   JoinRoomRpcInput,
+  LeaveRoomRpcResponse,
   LookupRoomRpcResponse,
   ReconnectPlayerRpcInput,
+  RoomConnectionState,
+  StartGameRpcResponse,
+  UpdateConnectionRpcResponse,
 } from "./rpc-types";
 
 export type RoomTransportKind = "local-demo" | "supabase";
@@ -74,7 +78,7 @@ export interface MultiplayerTransport {
     onError(error: Error): void;
   }): Promise<MultiplayerSubscription>;
 
-  startGame(input: { code: string; expectedPhase: "lobby" }): Promise<MultiplayerMutationResult>;
+  startGame(input: { code: string; expectedPhase: "lobby" }): Promise<StartGameRpcResponse>;
 
   submitAnswer(input: {
     code: string;
@@ -109,10 +113,10 @@ export interface MultiplayerTransport {
     onError(error: Error): void;
   }): Promise<MultiplayerSubscription>;
 
-  leaveRoom(input: { code: string; playerId: string }): Promise<void>;
+  leaveRoom(input: { code: string }): Promise<LeaveRoomRpcResponse>;
 
   updateConnectionState(input: {
     code: string;
-    state: "connected" | "disconnected";
-  }): Promise<void>;
+    state: RoomConnectionState;
+  }): Promise<UpdateConnectionRpcResponse>;
 }

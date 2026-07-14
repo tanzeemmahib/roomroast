@@ -25,7 +25,7 @@ export type CreateRoomRpcInput = {
 
 export type LookupRoomRpcResponse = {
   code: string;
-  status: "open" | "in_progress" | "completed" | "closed";
+  status: RoomLifecyclePublicStatus;
   phase: string;
   joinable: boolean;
   joinStatus: "joinable" | "full" | "closed" | "started";
@@ -45,6 +45,57 @@ export type ReconnectPlayerRpcInput = {
   clientSessionId: string;
 };
 
+export type RoomLifecyclePublicStatus = "open" | "in_progress" | "completed" | "closed";
+export type RoomConnectionState = "connected" | "disconnected";
+
+export type StartGameRpcInput = {
+  roomCode: string;
+  expectedPhase: "lobby";
+};
+
+export type StartGameRpcResponse = {
+  room: {
+    code: string;
+    status: "in_progress";
+    phase: "lobby";
+    updatedAt: number;
+    version: number;
+    activePlayerCount: number;
+  };
+};
+
+export type LeaveRoomRpcInput = {
+  roomCode: string;
+};
+
+export type LeaveRoomRpcResponse = {
+  roomCode: string;
+  playerId: string;
+  leftAt: number;
+  connectionState: "disconnected";
+  roomStatus: RoomLifecyclePublicStatus;
+  host: boolean;
+  activePlayerCount: number;
+};
+
+export type UpdateConnectionRpcInput = {
+  roomCode: string;
+  connectionState: RoomConnectionState;
+};
+
+export type UpdateConnectionRpcResponse = {
+  roomCode: string;
+  roomStatus: RoomLifecyclePublicStatus;
+  host: boolean;
+  player: {
+    id: string;
+    nickname: string;
+    avatarId: string;
+    connectionState: RoomConnectionState;
+    lastSeenAt: number;
+  };
+};
+
 export type RoomLifecycleRpcErrorCode =
   | "ROOMROAST_AUTH_REQUIRED"
   | "ROOMROAST_INVALID_CREATE_REQUEST"
@@ -53,13 +104,19 @@ export type RoomLifecycleRpcErrorCode =
   | "ROOMROAST_INVALID_CODE"
   | "ROOMROAST_INVALID_JOIN_REQUEST"
   | "ROOMROAST_INVALID_RECONNECT_REQUEST"
+  | "ROOMROAST_INVALID_START_REQUEST"
+  | "ROOMROAST_INVALID_LEAVE_REQUEST"
+  | "ROOMROAST_INVALID_CONNECTION_REQUEST"
   | "ROOMROAST_ROOM_UNAVAILABLE"
   | "ROOMROAST_ROOM_CLOSED"
   | "ROOMROAST_ROOM_STARTED"
   | "ROOMROAST_ROOM_FULL"
   | "ROOMROAST_NICKNAME_TAKEN"
   | "ROOMROAST_SESSION_CONFLICT"
-  | "ROOMROAST_NOT_A_MEMBER";
+  | "ROOMROAST_NOT_A_MEMBER"
+  | "ROOMROAST_NOT_HOST"
+  | "ROOMROAST_NOT_ENOUGH_PLAYERS"
+  | "ROOMROAST_HOST_CANNOT_LEAVE";
 
 export type RoomLifecycleRpcMap = {
   roomroast_create_room: {
@@ -90,5 +147,17 @@ export type RoomLifecycleRpcMap = {
   roomroast_reconnect_player: {
     Args: { p_room_code: string; p_client_session_id: string };
     Returns: RoomLifecycleSessionResponse | null;
+  };
+  roomroast_start_game: {
+    Args: { p_room_code: string; p_expected_phase: "lobby" };
+    Returns: StartGameRpcResponse;
+  };
+  roomroast_leave_room: {
+    Args: { p_room_code: string };
+    Returns: LeaveRoomRpcResponse;
+  };
+  roomroast_update_connection: {
+    Args: { p_room_code: string; p_connection_state: RoomConnectionState };
+    Returns: UpdateConnectionRpcResponse;
   };
 };

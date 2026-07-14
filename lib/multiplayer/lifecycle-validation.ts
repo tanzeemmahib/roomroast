@@ -1,8 +1,11 @@
 import type { RoomSettings } from "../types";
 import type {
   CreateRoomRpcInput,
+  LeaveRoomRpcResponse,
   RoomroastPrivateQuestionInput,
   RoomroastPublicQuestionInput,
+  StartGameRpcResponse,
+  UpdateConnectionRpcResponse,
 } from "./rpc-types";
 
 export const PRODUCTION_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
@@ -155,4 +158,87 @@ export function reconnectPlayerIdForAuth(
 ) {
   if (!authUserId) return null;
   return memberships.find((membership) => membership.authUserId === authUserId)?.playerId ?? null;
+}
+
+const roomLifecycleStatuses = new Set(["open", "in_progress", "completed", "closed"]);
+const roomConnectionStates = new Set(["connected", "disconnected"]);
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]) {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+export function parseStartGameRpcResponse(value: unknown): StartGameRpcResponse | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["room"]) || !isRecord(value.room)) return null;
+  const room = value.room;
+  if (
+    !hasOnlyKeys(room, ["code", "status", "phase", "updatedAt", "version", "activePlayerCount"]) ||
+    typeof room.code !== "string" ||
+    !PRODUCTION_ROOM_CODE_PATTERN.test(room.code) ||
+    room.status !== "in_progress" ||
+    room.phase !== "lobby" ||
+    !isNonNegativeInteger(room.updatedAt) ||
+    !isNonNegativeInteger(room.version) ||
+    room.version < 1 ||
+    !isNonNegativeInteger(room.activePlayerCount) ||
+    room.activePlayerCount < 2
+  ) {
+    return null;
+  }
+  return value as StartGameRpcResponse;
+}
+
+export function parseLeaveRoomRpcResponse(value: unknown): LeaveRoomRpcResponse | null {
+  if (!isRecord(value)) return null;
+  if (!hasOnlyKeys(value, ["roomCode", "playerId", "leftAt", "connectionState", "roomStatus", "host", "activePlayerCount"])) {
+    return null;
+  }
+  if (
+    typeof value.roomCode !== "string" ||
+    !PRODUCTION_ROOM_CODE_PATTERN.test(value.roomCode) ||
+    typeof value.playerId !== "string" ||
+    !uuidPattern.test(value.playerId) ||
+    !isNonNegativeInteger(value.leftAt) ||
+    value.connectionState !== "disconnected" ||
+    typeof value.roomStatus !== "string" ||
+    !roomLifecycleStatuses.has(value.roomStatus) ||
+    typeof value.host !== "boolean" ||
+    !isNonNegativeInteger(value.activePlayerCount)
+  ) {
+    return null;
+  }
+  return value as LeaveRoomRpcResponse;
+}
+
+export function parseUpdateConnectionRpcResponse(value: unknown): UpdateConnectionRpcResponse | null {
+  if (!isRecord(value) || !isRecord(value.player)) return null;
+  if (!hasOnlyKeys(value, ["roomCode", "roomStatus", "host", "player"])) return null;
+  if (!hasOnlyKeys(value.player, ["id", "nickname", "avatarId", "connectionState", "lastSeenAt"])) return null;
+  if (
+    typeof value.roomCode !== "string" ||
+    !PRODUCTION_ROOM_CODE_PATTERN.test(value.roomCode) ||
+    typeof value.roomStatus !== "string" ||
+    !roomLifecycleStatuses.has(value.roomStatus) ||
+    typeof value.host !== "boolean" ||
+    typeof value.player.id !== "string" ||
+    !uuidPattern.test(value.player.id) ||
+    typeof value.player.nickname !== "string" ||
+    value.player.nickname.trim().length < 2 ||
+    value.player.nickname.trim().length > 18 ||
+    !isValidPlayerAvatarId(value.player.avatarId) ||
+    typeof value.player.connectionState !== "string" ||
+    !roomConnectionStates.has(value.player.connectionState) ||
+    !isNonNegativeInteger(value.player.lastSeenAt)
+  ) {
+    return null;
+  }
+  return value as UpdateConnectionRpcResponse;
 }
