@@ -1,4 +1,4 @@
-import type { RoomSettings } from "../types";
+import type { RoomPhase, RoomSettings } from "../types";
 import type { MultiplayerRoomSession } from "./contracts";
 import type {
   ParticipantReadableRoom,
@@ -45,8 +45,33 @@ export type ReconnectPlayerRpcInput = {
   clientSessionId: string;
 };
 
-export type RoomLifecyclePublicStatus = "open" | "in_progress" | "completed" | "closed";
-export type RoomConnectionState = "connected" | "disconnected";
+export const ROOM_LIFECYCLE_PUBLIC_STATUSES = ["open", "in_progress", "completed", "closed"] as const;
+export type RoomLifecyclePublicStatus = (typeof ROOM_LIFECYCLE_PUBLIC_STATUSES)[number];
+export const ROOM_CONNECTION_STATES = ["connected", "disconnected"] as const;
+export type RoomConnectionState = (typeof ROOM_CONNECTION_STATES)[number];
+
+export type ParticipantSafeRoomSettings = RoomSettings;
+
+export type LobbyStatePlayer = {
+  id: string;
+  nickname: string;
+  avatarId: string | null;
+  connectionState: RoomConnectionState;
+  lastSeenAt: string | null;
+};
+
+export type LobbyStateRoom = {
+  code: string;
+  status: RoomLifecyclePublicStatus;
+  phase: RoomPhase;
+  settings: ParticipantSafeRoomSettings;
+  hostPlayerId: string;
+  players: LobbyStatePlayer[];
+};
+
+export type LobbyStateRpcResponse = {
+  room: LobbyStateRoom;
+};
 
 export type StartGameRpcInput = {
   roomCode: string;
@@ -108,6 +133,7 @@ export type RoomLifecycleRpcErrorCode =
   | "ROOMROAST_INVALID_LEAVE_REQUEST"
   | "ROOMROAST_INVALID_CONNECTION_REQUEST"
   | "ROOMROAST_ROOM_UNAVAILABLE"
+  | "ROOMROAST_ROOM_NOT_FOUND"
   | "ROOMROAST_ROOM_CLOSED"
   | "ROOMROAST_ROOM_STARTED"
   | "ROOMROAST_ROOM_FULL"
@@ -116,7 +142,9 @@ export type RoomLifecycleRpcErrorCode =
   | "ROOMROAST_NOT_A_MEMBER"
   | "ROOMROAST_NOT_HOST"
   | "ROOMROAST_NOT_ENOUGH_PLAYERS"
-  | "ROOMROAST_HOST_CANNOT_LEAVE";
+  | "ROOMROAST_HOST_CANNOT_LEAVE"
+  | "ROOMROAST_HOST_PLAYER_UNAVAILABLE"
+  | "ROOMROAST_INTERNAL_ERROR";
 
 export type RoomLifecycleRpcMap = {
   roomroast_create_room: {
@@ -159,5 +187,9 @@ export type RoomLifecycleRpcMap = {
   roomroast_update_connection: {
     Args: { p_room_code: string; p_connection_state: RoomConnectionState };
     Returns: UpdateConnectionRpcResponse;
+  };
+  roomroast_get_lobby_state: {
+    Args: { p_room_code: string };
+    Returns: LobbyStateRpcResponse;
   };
 };

@@ -13,13 +13,8 @@ export type GameMode =
   | "chaos";
 export type BotOption = 0 | 1 | 2 | 3 | "auto";
 export type RoastIntensity = "mild" | "medium" | "spicy";
-export type RoomPhase =
-  | "lobby"
-  | "question"
-  | "paused"
-  | "reveal"
-  | "leaderboard"
-  | "final";
+export const ROOM_PHASES = ["lobby", "question", "paused", "reveal", "leaderboard", "final"] as const;
+export type RoomPhase = (typeof ROOM_PHASES)[number];
 
 export type QuizQuestion = {
   id: string;

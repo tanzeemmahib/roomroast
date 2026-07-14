@@ -1,11 +1,16 @@
-import type { RoomSettings } from "../types";
+import { ROOM_PHASES, type RoomSettings } from "../types";
 import type {
   CreateRoomRpcInput,
   LeaveRoomRpcResponse,
+  LobbyStateRpcResponse,
   RoomroastPrivateQuestionInput,
   RoomroastPublicQuestionInput,
   StartGameRpcResponse,
   UpdateConnectionRpcResponse,
+} from "./rpc-types";
+import {
+  ROOM_CONNECTION_STATES,
+  ROOM_LIFECYCLE_PUBLIC_STATUSES,
 } from "./rpc-types";
 
 export const PRODUCTION_ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{6}$/;
@@ -160,9 +165,22 @@ export function reconnectPlayerIdForAuth(
   return memberships.find((membership) => membership.authUserId === authUserId)?.playerId ?? null;
 }
 
-const roomLifecycleStatuses = new Set(["open", "in_progress", "completed", "closed"]);
-const roomConnectionStates = new Set(["connected", "disconnected"]);
+const roomLifecycleStatuses = new Set<string>(ROOM_LIFECYCLE_PUBLIC_STATUSES);
+const roomConnectionStates = new Set<string>(ROOM_CONNECTION_STATES);
+const roomPhases = new Set<string>(ROOM_PHASES);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const roomSettingKeys = [
+  "quizId",
+  "theme",
+  "timePerQuestion",
+  "maxPlayers",
+  "mode",
+  "roastIntensity",
+  "roastGuard",
+  "showCorrectAnswer",
+  "allowLateJoin",
+  "botOption",
+] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -174,6 +192,63 @@ function isNonNegativeInteger(value: unknown): value is number {
 
 function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]) {
   return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function isTimestampOrNull(value: unknown): value is string | null {
+  return value === null || (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+    !Number.isNaN(Date.parse(value))
+  );
+}
+
+export function parseLobbyStateRpcResponse(value: unknown): LobbyStateRpcResponse | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["room"]) || !isRecord(value.room)) return null;
+  const room = value.room;
+  if (
+    !hasOnlyKeys(room, ["code", "status", "phase", "settings", "hostPlayerId", "players"]) ||
+    typeof room.code !== "string" ||
+    !PRODUCTION_ROOM_CODE_PATTERN.test(room.code) ||
+    typeof room.status !== "string" ||
+    !roomLifecycleStatuses.has(room.status) ||
+    typeof room.phase !== "string" ||
+    !roomPhases.has(room.phase) ||
+    !isRecord(room.settings) ||
+    !hasOnlyKeys(room.settings, roomSettingKeys) ||
+    typeof room.settings.quizId !== "string" ||
+    !hasValidRoomSettings(room.settings as RoomSettings) ||
+    typeof room.hostPlayerId !== "string" ||
+    !uuidPattern.test(room.hostPlayerId) ||
+    !Array.isArray(room.players) ||
+    room.players.length < 1
+  ) {
+    return null;
+  }
+
+  const playerIds = new Set<string>();
+  let hostMatches = 0;
+  for (const player of room.players) {
+    if (
+      !isRecord(player) ||
+      !hasOnlyKeys(player, ["id", "nickname", "avatarId", "connectionState", "lastSeenAt"]) ||
+      typeof player.id !== "string" ||
+      !uuidPattern.test(player.id) ||
+      playerIds.has(player.id) ||
+      typeof player.nickname !== "string" ||
+      player.nickname.trim().length < 2 ||
+      player.nickname.trim().length > 18 ||
+      (player.avatarId !== null && !isValidPlayerAvatarId(player.avatarId)) ||
+      typeof player.connectionState !== "string" ||
+      !roomConnectionStates.has(player.connectionState) ||
+      !isTimestampOrNull(player.lastSeenAt)
+    ) {
+      return null;
+    }
+    playerIds.add(player.id);
+    if (player.id === room.hostPlayerId) hostMatches += 1;
+  }
+
+  return hostMatches === 1 ? value as LobbyStateRpcResponse : null;
 }
 
 export function parseStartGameRpcResponse(value: unknown): StartGameRpcResponse | null {
