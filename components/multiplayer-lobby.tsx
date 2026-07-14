@@ -23,9 +23,16 @@ import {
   restoreMultiplayerLobby,
   startGameErrorMessage,
   type MultiplayerClientError,
+  type MultiplayerClientResult,
   type RestoredLobby,
 } from "@/lib/multiplayer/room-client";
 import { multiplayerRoomClient } from "@/lib/multiplayer/browser-room-client";
+import { browserLobbyRealtimeTransport } from "@/lib/multiplayer/browser-lobby-realtime";
+import {
+  createCoalescedLobbyRefresh,
+  createLobbyRealtimeController,
+  type CoalescedLobbyRefresh,
+} from "@/lib/multiplayer/lobby-realtime";
 import {
   clearMultiplayerReconnectHint,
   createMultiplayerClientSessionId,
@@ -59,6 +66,10 @@ function avatarFor(id: string | null) {
   return AVATARS.find((avatar) => avatar.id === id) ?? AVATARS[0];
 }
 
+function lobbySessionKey(lobby: RestoredLobby) {
+  return `${lobby.lobby.room.code}:${lobby.currentPlayerId}:${lobby.session.actor.clientSessionId}`;
+}
+
 export function MultiplayerLobby({ code: routeCode }: { code: string }) {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
@@ -77,12 +88,31 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
   const autoConnectedKey = useRef<string | null>(null);
   const actionGate = useRef(createSubmissionGate()).current;
   const refreshGuard = useRef(createLatestRequestGuard());
+  const activeLobby = useRef<RestoredLobby | null>(null);
+  const activeLobbyKey = useRef<string | null>(null);
+  const refreshCoordinator = useRef<{
+    key: string;
+    value: CoalescedLobbyRefresh<MultiplayerClientResult<RestoredLobby>>;
+  } | null>(null);
+  const stopRealtime = useRef<() => void>(() => undefined);
+
+  const commitAuthoritativeLobby = useCallback((nextLobby: RestoredLobby) => {
+    activeLobby.current = nextLobby;
+    activeLobbyKey.current = lobbySessionKey(nextLobby);
+    setLoadState({ kind: "ready", data: nextLobby });
+  }, []);
+
+  const clearActiveLobby = useCallback(() => {
+    activeLobby.current = null;
+    activeLobbyKey.current = null;
+  }, []);
 
   useEffect(() => {
     const guard = refreshGuard.current;
     mounted.current = true;
     return () => {
       mounted.current = false;
+      stopRealtime.current();
       guard.invalidate();
       if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
     };
@@ -95,6 +125,8 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
     async function loadLobby() {
       await Promise.resolve();
       if (!active) return;
+      clearActiveLobby();
+      refreshGuard.current.invalidate();
       if (!PRODUCTION_ROOM_CODE_PATTERN.test(code)) {
         setLoadState({ kind: "error", error: { code: "MULTIPLAYER_INVALID_REQUEST", retryable: false } });
         return;
@@ -137,7 +169,7 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
           roomCode: result.data.lobby.room.code,
           clientSessionId: result.data.session.actor.clientSessionId,
         }, reconnectStorage);
-        setLoadState({ kind: "ready", data: result.data });
+        commitAuthoritativeLobby(result.data);
       } catch {
         if (active) {
           setLoadState({ kind: "error", error: { code: "MULTIPLAYER_NETWORK_ERROR", retryable: true } });
@@ -150,15 +182,81 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
     return () => {
       active = false;
     };
-  }, [authLoading, authenticatedUserId, authProvider, code, retryKey]);
+  }, [authLoading, authenticatedUserId, authProvider, clearActiveLobby, code, commitAuthoritativeLobby, retryKey]);
 
   const refreshAuthoritativeLobby = useCallback(async (current: RestoredLobby) => {
     const request = refreshGuard.current.begin();
     const result = await refreshMultiplayerLobby(current, multiplayerRoomClient);
     if (!mounted.current || redirecting.current || !refreshGuard.current.isCurrent(request)) return null;
-    if (result.ok) setLoadState({ kind: "ready", data: result.data });
+    if (result.ok) commitAuthoritativeLobby(result.data);
     return result;
-  }, []);
+  }, [commitAuthoritativeLobby]);
+
+  const requestAuthoritativeLobbyRefresh = useCallback((current: RestoredLobby) => {
+    const key = lobbySessionKey(current);
+    const coordinator = refreshCoordinator.current;
+    if (coordinator?.key === key) return coordinator.value.request();
+    return refreshAuthoritativeLobby(current);
+  }, [refreshAuthoritativeLobby]);
+
+  const realtimeSessionKey = loadState.kind === "ready" ? lobbySessionKey(loadState.data) : null;
+
+  useEffect(() => {
+    if (
+      !realtimeSessionKey ||
+      authLoading ||
+      !authenticatedUserId ||
+      authProvider !== "supabase" ||
+      redirecting.current
+    ) {
+      return;
+    }
+
+    const current = activeLobby.current;
+    if (
+      !current ||
+      lobbySessionKey(current) !== realtimeSessionKey ||
+      current.lobby.room.code !== code ||
+      current.session.actor.authUserId !== authenticatedUserId
+    ) {
+      return;
+    }
+
+    const coordinator = createCoalescedLobbyRefresh({
+      refresh: () => refreshMultiplayerLobby(current, multiplayerRoomClient),
+      onResult(result) {
+        if (
+          !result.ok ||
+          !mounted.current ||
+          redirecting.current ||
+          activeLobbyKey.current !== realtimeSessionKey
+        ) {
+          return;
+        }
+        commitAuthoritativeLobby(result.data);
+      },
+    });
+    refreshCoordinator.current = { key: realtimeSessionKey, value: coordinator };
+
+    const realtime = createLobbyRealtimeController({
+      roomCode: current.lobby.room.code,
+      transport: browserLobbyRealtimeTransport,
+      requestRefresh: () => coordinator.request(),
+    });
+
+    const cleanup = () => {
+      realtime?.dispose();
+      coordinator.dispose();
+      refreshGuard.current.invalidate();
+      if (refreshCoordinator.current?.value === coordinator) refreshCoordinator.current = null;
+    };
+    stopRealtime.current = cleanup;
+
+    return () => {
+      if (stopRealtime.current === cleanup) stopRealtime.current = () => undefined;
+      cleanup();
+    };
+  }, [authLoading, authenticatedUserId, authProvider, code, commitAuthoritativeLobby, realtimeSessionKey]);
 
   async function refreshLobby() {
     if (loadState.kind !== "ready") return;
@@ -168,7 +266,7 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
       setMutation("refreshing");
       setActionError("");
       try {
-        const result = await refreshAuthoritativeLobby(current);
+        const result = await requestAuthoritativeLobbyRefresh(current);
         if (result && !result.ok) setActionError(multiplayerErrorMessage(result.error));
       } finally {
         if (mounted.current && !redirecting.current) setMutation(null);
@@ -203,13 +301,16 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
           return;
         }
 
-        const applied = applyStartGameResponse(current, started.data);
+        const latestLobby = activeLobbyKey.current === lobbySessionKey(current)
+          ? activeLobby.current ?? current
+          : current;
+        const applied = applyStartGameResponse(latestLobby, started.data);
         if (!applied.ok) {
           setActionError(multiplayerErrorMessage(applied.error));
           return;
         }
-        setLoadState({ kind: "ready", data: applied.data });
-        const refreshed = await refreshAuthoritativeLobby(applied.data);
+        commitAuthoritativeLobby(applied.data);
+        const refreshed = await requestAuthoritativeLobbyRefresh(applied.data);
         if (refreshed && !refreshed.ok) {
           setActionError("The room started securely, but its latest lobby details could not be refreshed yet.");
         }
@@ -239,7 +340,10 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
         }
 
         redirecting.current = true;
+        stopRealtime.current();
+        stopRealtime.current = () => undefined;
         refreshGuard.current.invalidate();
+        clearActiveLobby();
         clearMultiplayerReconnectHint(current.lobby.room.code, getBrowserReconnectStorage());
         router.push("/join");
       } finally {
@@ -271,7 +375,7 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
           setPresenceWarning("The connection update could not be reconciled with your participant session.");
           return;
         }
-        const refreshed = await refreshAuthoritativeLobby(current);
+        const refreshed = await requestAuthoritativeLobbyRefresh(current);
         if (refreshed && !refreshed.ok) {
           setPresenceWarning("Your presence changed, but the latest player list could not be refreshed yet.");
         }
@@ -279,7 +383,7 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
         if (mounted.current && !redirecting.current) setMutation(null);
       }
     });
-  }, [actionGate, refreshAuthoritativeLobby]);
+  }, [actionGate, requestAuthoritativeLobbyRefresh]);
 
   useEffect(() => {
     if (loadState.kind !== "ready") return;
@@ -529,7 +633,7 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
           </div>
 
           <div className="mt-4 flex items-center gap-2 rounded-2xl border border-white/8 bg-black/15 p-3 text-xs text-white/38">
-            <Icons.RotateCcw size={14} /> Use Refresh lobby to load other players&apos; changes until realtime is enabled.
+            <Icons.RotateCcw size={14} /> Use Refresh lobby if a live update appears delayed.
           </div>
         </section>
       </div>
