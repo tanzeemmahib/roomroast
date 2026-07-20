@@ -1,26 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { GlowButton } from "@/components/ui/glow-button";
 import { GlowInput } from "@/components/ui/glow-input";
 import { Icons } from "@/components/ui/icons";
 import { friendlyAuthError, getAuthRedirectUrl } from "@/lib/auth";
 import { isValidEmail } from "@/lib/demo-auth";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import styles from "./auth.module.css";
 
 export function ForgotPasswordForm() {
+  const emailRef = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
+  const [fieldError, setFieldError] = useState("");
   const [error, setError] = useState("");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (!isValidEmail(email)) return setError("Add the email connected to your RoomRoast account.");
+    if (!isValidEmail(email)) {
+      setFieldError("Enter the email address connected to your account.");
+      emailRef.current?.focus();
+      return;
+    }
     if (!isSupabaseConfigured || !supabase) {
-      setError("Password reset needs real backend auth. For this local demo, create a new demo account or sign in with your saved password.");
+      setError("Password reset requires backend authentication. Demo accounts do not send reset emails.");
       return;
     }
     setLoading(true);
@@ -30,7 +37,36 @@ export function ForgotPasswordForm() {
     setLoading(false);
   }
 
-  if (sent) return <div className="verification-state compact"><div className="verification-icon" aria-hidden="true"><Icons.Send size={34} /><span><Icons.Flame size={18} /></span><i /><b /></div><div className="verification-copy"><h2>Password reset link sent.</h2><p>Check <strong>{email}</strong>. Your comeback link is on the way.</p></div><button className="auth-text-link centered" type="button" onClick={() => setSent(false)}><Icons.RotateCcw size={16} /> Send to a different email</button><Link className="auth-text-link" href="/auth/login"><Icons.ArrowLeft size={16} /> Back to login</Link></div>;
+  if (sent) {
+    return (
+      <div className={styles.state}>
+        <div className={`${styles.stateIcon} ${styles.stateIconSuccess}`} aria-hidden="true"><Icons.Send size={32} /></div>
+        <div><h2>Password reset link sent.</h2><p>Check <strong>{email}</strong>. Open the secure link to choose a new password.</p></div>
+        <button className={styles.textLink} type="button" onClick={() => setSent(false)}><Icons.RotateCcw size={16} />Send to a different email</button>
+        <Link className={styles.textLink} href="/auth/login"><Icons.ArrowLeft size={16} />Back to sign in</Link>
+      </div>
+    );
+  }
 
-  return <form className="auth-form-stack" onSubmit={handleSubmit} noValidate><GlowInput label="Account email" type="email" inputMode="email" autoComplete="email" placeholder="you@school.com" value={email} onChange={(event) => setEmail(event.target.value)} icon={<Icons.Mail size={19} />} required />{error && <div className="auth-notice error" role="alert"><Icons.AlertCircle size={17} />{error}</div>}<GlowButton type="submit" loading={loading} loadingLabel="Sending your comeback link…" icon={<Icons.Send size={18} />}>Send reset link</GlowButton><Link className="auth-text-link" href="/auth/login"><Icons.ArrowLeft size={16} /> I remembered it</Link></form>;
+  return (
+    <form className={styles.formStack} onSubmit={handleSubmit} noValidate aria-busy={loading}>
+      <GlowInput
+        ref={emailRef}
+        id="reset-email"
+        label="Account email"
+        type="email"
+        inputMode="email"
+        autoComplete="email"
+        placeholder="you@example.com"
+        value={email}
+        onChange={(event) => { setEmail(event.target.value); if (fieldError) setFieldError(""); }}
+        icon={<Icons.Mail size={19} />}
+        error={fieldError}
+        required
+      />
+      {error && <div className={`${styles.notice} ${styles.noticeError}`} role="alert"><Icons.AlertCircle size={17} />{error}</div>}
+      <GlowButton className={styles.primaryButton} type="submit" loading={loading} loadingLabel="Sending reset link..." icon={<Icons.Send size={18} />}>Send reset link</GlowButton>
+      <Link className={styles.textLink} href="/auth/login"><Icons.ArrowLeft size={16} />Back to sign in</Link>
+    </form>
+  );
 }

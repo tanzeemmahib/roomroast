@@ -1,13 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { PageShell, FieldLabel, inputClass } from "./page-shell";
-import { TinyPill } from "./brand";
+import { PageShell } from "@/components/page-shell";
+import { MascotReaction } from "@/components/reactions/mascot-reaction";
 import { Icons } from "@/components/ui/icons";
 import type { AIQuizGenerationResponse, AIQuizTone } from "@/lib/ai-quiz/contracts";
 import { getQuiz, makeId, saveQuiz } from "@/lib/storage";
 import type { Difficulty, Quiz, QuizQuestion } from "@/lib/types";
+import styles from "./quiz-editor.module.css";
 
 const tones: AIQuizTone[] = ["Chill", "Spicy", "Menace", "Teacher Mode"];
 
@@ -30,12 +32,14 @@ const newQuestion = (id = makeId("q")): QuizQuestion => ({
 
 export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?: "manual" | "ai" }) {
   const router = useRouter();
+  const errorRef = useRef<HTMLDivElement>(null);
   const [builderMode, setBuilderMode] = useState<"manual" | "ai">(quizId ? "manual" : mode);
   const [quiz, setQuiz] = useState<Quiz>({ id: "draft", title: "", description: "", category: "", difficulty: "Medium", emoji: "RR", accent: "#8b5cf6", questions: [newQuestion("q_initial")] });
   const [ready, setReady] = useState(!quizId);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [generatedNotice, setGeneratedNotice] = useState("");
+  const [pendingRemove, setPendingRemove] = useState<number | null>(null);
   const [topic, setTopic] = useState("");
   const [generatorDifficulty, setGeneratorDifficulty] = useState<Difficulty>("Medium");
   const [questionCount, setQuestionCount] = useState(5);
@@ -49,7 +53,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     const timer = window.setTimeout(() => {
       const existing = getQuiz(quizId);
       if (existing && !existing.builtIn) setQuiz(existing);
-      else setError("That editable quiz could not be found.");
+      else setError("That editable quiz could not be found in this browser.");
       setReady(true);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -61,6 +65,10 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     generationController.current = null;
     controller?.abort();
   }, []);
+
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
 
   function updateQuestion(index: number, patch: Partial<QuizQuestion>) {
     setQuiz((current) => ({
@@ -76,6 +84,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
   }
 
   function removeQuestion(index: number) {
+    setPendingRemove(null);
     if (quiz.questions.length === 1) {
       setError("A quiz needs at least one question.");
       return;
@@ -89,7 +98,7 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     setError("");
     setGeneratedNotice("");
     if (topic.trim().length < 2) {
-      setError("Give the generator a real topic first.");
+      setError("Add a topic with at least two characters before generating a draft.");
       return;
     }
     generatingRef.current = true;
@@ -178,168 +187,165 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     window.setTimeout(() => router.push("/quizzes"), 700);
   }
 
-  if (!ready) return <PageShell><div className="mx-auto h-80 max-w-3xl animate-pulse rounded-[2rem] bg-white/5" /></PageShell>;
+  if (!ready) {
+    return <PageShell><div className={styles.loading} aria-label="Loading quiz editor" /></PageShell>;
+  }
+
+  const completeQuestions = quiz.questions.filter((question) => question.prompt.trim() && question.choices.every((choice) => choice.trim())).length;
+  const completion = Math.round((completeQuestions / Math.max(1, quiz.questions.length)) * 100);
 
   return (
-    <PageShell>
-      <div className="mx-auto max-w-3xl">
-        <TinyPill color="violet">Quiz workshop</TinyPill>
-        <h1 className="display-font mt-5 text-5xl font-black sm:text-7xl">
-          {quizId ? "TUNE THE" : "BUILD A"} <span className="text-violet-300">BRAIN BURNER.</span>
-        </h1>
-        <p className="mt-3 text-white/48">Four choices. One truth. Infinite opportunities for confident mistakes.</p>
+    <PageShell wide>
+      <div className={styles.editor}>
+        <header className={styles.header}>
+          <div className={styles.headerCopy}>
+            <Link href="/quizzes" className={styles.backLink}><Icons.ArrowLeft size={16} />Quiz library</Link>
+            <span className={styles.eyebrow}>{quizId ? "Edit quiz" : builderMode === "ai" ? "AI-assisted draft" : "Manual quiz builder"}</span>
+            <h1>{quizId ? "Tune the pack." : builderMode === "ai" ? "Forge a first draft." : "Build the next room debate."}</h1>
+            <p>{builderMode === "ai" && !quizId ? "Choose a topic and tone. RoomRoast securely generates a structured draft, then hands every field back to you for review." : "Shape the setup, mark one correct answer per question, and save the finished pack to this browser."}</p>
+          </div>
+          <div className={styles.headerArt} aria-hidden="true">
+            <MascotReaction reaction={builderMode === "ai" ? "blush" : "celebration"} decorative className={styles.headerReaction} sizes="190px" />
+          </div>
+        </header>
 
         {!quizId && (
-          <div className="mt-7 grid gap-3 rounded-[1.5rem] border border-white/10 bg-white/[.035] p-2 sm:grid-cols-2">
-            <button type="button" onClick={() => setBuilderMode("manual")} className={`focus-ring rounded-2xl px-4 py-3 font-black transition ${builderMode === "manual" ? "bg-white text-black" : "text-white/45 hover:bg-white/5 hover:text-white"}`}>
-              Manual builder
+          <div className={styles.modeSwitch} role="group" aria-label="Choose builder mode">
+            <button type="button" onClick={() => { setBuilderMode("manual"); setError(""); }} aria-pressed={builderMode === "manual"} className={builderMode === "manual" ? styles.modeActive : undefined}>
+              <Icons.Edit size={17} /><span><b>Manual builder</b><small>Write every field yourself</small></span>
             </button>
-            <button type="button" onClick={() => setBuilderMode("ai")} className={`focus-ring rounded-2xl px-4 py-3 font-black transition ${builderMode === "ai" ? "bg-cyan-300 text-black" : "text-white/45 hover:bg-white/5 hover:text-white"}`}>
-              Generate with AI
+            <button type="button" onClick={() => { setBuilderMode("ai"); setError(""); }} aria-pressed={builderMode === "ai"} className={builderMode === "ai" ? styles.modeActive : undefined}>
+              <Icons.Wand size={17} /><span><b>Generate with AI</b><small>Secure editable draft</small></span>
             </button>
           </div>
         )}
 
-        {builderMode === "ai" && !quizId && (
-          <form onSubmit={generateDraft} aria-busy={generating} className="glass mt-8 rounded-[2rem] p-5 sm:p-8">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <FieldLabel>AI quiz generator</FieldLabel>
-                <h2 className="display-font text-3xl font-black">Forge a draft.</h2>
-                <p className="mt-2 text-sm text-white/42">The draft stays editable before saving. Review generated facts before hosting.</p>
+        {error && <div ref={errorRef} tabIndex={-1} role="alert" className={styles.errorNotice}><Icons.AlertCircle size={18} />{error}</div>}
+        {generatedNotice && <div role="status" className={styles.successNotice}><Icons.Check size={18} />{generatedNotice}</div>}
+
+        {builderMode === "ai" && !quizId ? (
+          <form onSubmit={generateDraft} className={styles.generator} aria-busy={generating}>
+            <div className={styles.generatorMain}>
+              <div className={styles.generatorIntro}>
+                <span className={styles.generatorIcon}><Icons.Wand size={23} /></span>
+                <div>
+                  <span className={styles.sectionLabel}>Draft recipe</span>
+                  <h2>Give the generator a direction.</h2>
+                  <p>Bounded inputs go to RoomRoast&apos;s secure server, and every generated field returns editable for review.</p>
+                </div>
               </div>
-              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-cyan-400/10 text-cyan-200">
-                <Icons.Wand />
-              </span>
-            </div>
-            <label className="mt-6 block">
-              <FieldLabel>Topic</FieldLabel>
-              <input value={topic} onChange={(event) => setTopic(event.target.value)} maxLength={120} placeholder="Space, world history, video games..." className={inputClass} />
-            </label>
-            <div className="mt-5 grid gap-5 sm:grid-cols-3">
-              <label>
-                <FieldLabel>Difficulty</FieldLabel>
-                <select value={generatorDifficulty} onChange={(event) => setGeneratorDifficulty(event.target.value as Difficulty)} className={inputClass}>
-                  {["Easy", "Medium", "Hard"].map((value) => <option key={value} value={value} className="bg-[#171321]">{value}</option>)}
-                </select>
+              <label className={styles.field}>
+                <span>Topic</span>
+                <input value={topic} onChange={(event) => setTopic(event.target.value)} maxLength={120} placeholder="Space, world history, video games..." autoFocus />
+                <small>Use a clear subject with enough range for several questions.</small>
               </label>
-              <label>
-                <FieldLabel>Questions</FieldLabel>
-                <select value={questionCount} onChange={(event) => setQuestionCount(Number(event.target.value))} className={inputClass}>
-                  {[5, 8, 10].map((value) => <option key={value} value={value} className="bg-[#171321]">{value}</option>)}
-                </select>
-              </label>
-              <label>
-                <FieldLabel>Tone</FieldLabel>
-                <select value={tone} onChange={(event) => setTone(event.target.value as AIQuizTone)} className={inputClass}>
-                  {tones.map((value) => <option key={value} value={value} className="bg-[#171321]">{value}</option>)}
-                </select>
-              </label>
-            </div>
-            <button disabled={generating} className="glow-button focus-ring mt-7 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-violet-400 font-black text-black disabled:cursor-wait disabled:opacity-60">
-              {generating ? "Generating draft..." : "Generate editable draft"}
-            </button>
-            <span className="sr-only" role="status">{generating ? "Generating quiz draft." : ""}</span>
-            {generating && (
-              <button type="button" onClick={() => generationController.current?.abort()} className="focus-ring mt-3 min-h-11 w-full rounded-xl text-sm font-bold text-white/50 transition hover:bg-white/5 hover:text-white">
-                Cancel generation
+              <div className={styles.generatorFields}>
+                <SelectField label="Difficulty" value={generatorDifficulty} onChange={(value) => setGeneratorDifficulty(value as Difficulty)} options={["Easy", "Medium", "Hard"]} />
+                <SelectField label="Questions" value={String(questionCount)} onChange={(value) => setQuestionCount(Number(value))} options={["5", "8", "10"]} />
+                <SelectField label="Tone" value={tone} onChange={(value) => setTone(value as AIQuizTone)} options={tones} />
+              </div>
+              <button type="submit" disabled={generating} className={styles.generateButton}>
+                {generating ? <><Icons.Loader size={18} className={styles.spinner} />Building draft...</> : <><Icons.Wand size={18} />Generate editable draft</>}
               </button>
-            )}
-          </form>
-        )}
-
-        {generatedNotice && (
-          <div className="auth-notice success mt-6" role="status">
-            <Icons.Check size={17} />
-            {generatedNotice}
-          </div>
-        )}
-
-        <section className="glass mt-8 rounded-[2rem] p-5 sm:p-8">
-          <div className="grid gap-5 sm:grid-cols-[1fr_150px]">
-            <label>
-              <FieldLabel>Quiz title</FieldLabel>
-              <input value={quiz.title} onChange={(event) => setQuiz({ ...quiz, title: event.target.value })} placeholder="Intro to Tiny Dinosaurs" className={inputClass} />
-            </label>
-            <label>
-              <FieldLabel>Cover mark</FieldLabel>
-              <input value={quiz.emoji} onChange={(event) => setQuiz({ ...quiz, emoji: event.target.value.slice(0, 4) })} className={`${inputClass} text-center text-xl`} />
-            </label>
-          </div>
-          <label className="mt-5 block">
-            <FieldLabel>Description</FieldLabel>
-            <textarea rows={3} value={quiz.description} onChange={(event) => setQuiz({ ...quiz, description: event.target.value })} placeholder="Tell players what this set is about..." className={`${inputClass} resize-none`} />
-          </label>
-          <div className="mt-5 grid gap-5 sm:grid-cols-2">
-            <label>
-              <FieldLabel>Category</FieldLabel>
-              <input value={quiz.category} onChange={(event) => setQuiz({ ...quiz, category: event.target.value })} placeholder="Science" className={inputClass} />
-            </label>
-            <label>
-              <FieldLabel>Difficulty</FieldLabel>
-              <select value={quiz.difficulty} onChange={(event) => setQuiz({ ...quiz, difficulty: event.target.value as Difficulty })} className={inputClass}>
-                {["Easy", "Medium", "Hard"].map((value) => <option key={value} value={value} className="bg-[#171321]">{value}</option>)}
-              </select>
-            </label>
-          </div>
-        </section>
-
-        <div className="mt-9 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="display-font text-3xl font-black">Questions</h2>
-            <p className="mt-1 text-sm text-white/35">{quiz.questions.length} in this set</p>
-          </div>
-          <button type="button" onClick={() => setQuiz((current) => ({ ...current, questions: [...current.questions, newQuestion()] }))} className="focus-ring rounded-2xl border border-white/10 bg-white/5 px-5 py-3 text-sm font-black transition hover:bg-white/10">
-            + Add question
-          </button>
-        </div>
-
-        <div className="mt-5 space-y-5">
-          {quiz.questions.map((question, index) => (
-            <section key={question.id} className="glass animate-pop rounded-[2rem] p-5 sm:p-7">
-              <div className="flex items-center justify-between gap-3">
-                <span className="mono-font text-xs font-black uppercase tracking-[.18em] text-orange-300">Question {String(index + 1).padStart(2, "0")}</span>
-                <button type="button" onClick={() => removeQuestion(index)} className="focus-ring rounded-xl px-3 py-2 text-xs font-bold text-white/38 transition hover:bg-red-400/10 hover:text-red-200">
-                  Remove
+            </div>
+            <aside className={styles.generatorAside}>
+              <span className={styles.sectionLabel}>What happens next</span>
+              <ol>
+                <li><span>01</span><p><b>Draft</b> RoomRoast generates the title, setup, and answer choices.</p></li>
+                <li><span>02</span><p><b>Review</b> You verify accuracy and adjust every field.</p></li>
+                <li><span>03</span><p><b>Save</b> The finished pack stays in this browser library.</p></li>
+              </ol>
+              <span className="sr-only" role="status">{generating ? "Generating quiz draft." : ""}</span>
+              {generating && (
+                <button type="button" onClick={() => generationController.current?.abort()} className={styles.cancelButton}>
+                  Cancel generation
                 </button>
-              </div>
-              <label className="mt-4 block">
-                <FieldLabel>Prompt</FieldLabel>
-                <textarea rows={2} value={question.prompt} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} placeholder="What fact will separate legends from guessers?" className={`${inputClass} resize-none text-lg font-bold`} />
-              </label>
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                {question.choices.map((choice, choiceIndex) => (
-                  <label key={choiceIndex} className={`flex items-center gap-3 rounded-2xl border p-2 transition ${question.correctIndex === choiceIndex ? "border-teal-400/50 bg-teal-400/8" : "border-white/8 bg-black/15"}`}>
-                    <input type="radio" name={`correct-${question.id}`} checked={question.correctIndex === choiceIndex} onChange={() => updateQuestion(index, { correctIndex: choiceIndex })} className="ml-2 accent-teal-400" aria-label={`Mark choice ${choiceIndex + 1} correct`} />
-                    <input value={choice} onChange={(event) => updateChoice(index, choiceIndex, event.target.value)} placeholder={`Choice ${String.fromCharCode(65 + choiceIndex)}`} className="min-w-0 flex-1 bg-transparent py-2 outline-none placeholder:text-white/22" />
-                  </label>
-                ))}
-              </div>
-              <div className="mt-5 grid gap-4 sm:grid-cols-[1fr_150px]">
-                <label>
-                  <FieldLabel>Explanation · optional</FieldLabel>
-                  <input value={question.explanation ?? ""} onChange={(event) => updateQuestion(index, { explanation: event.target.value })} placeholder="Why is that the right answer?" className={inputClass} />
-                </label>
-                <label>
-                  <FieldLabel>Time limit</FieldLabel>
-                  <select value={question.timeLimit} onChange={(event) => updateQuestion(index, { timeLimit: Number(event.target.value) })} className={inputClass}>
-                    {[8, 10, 12, 15, 20, 30].map((value) => <option key={value} value={value} className="bg-[#171321]">{value} sec</option>)}
-                  </select>
-                </label>
-              </div>
-            </section>
-          ))}
-        </div>
-        {error && <div role="alert" className="animate-shake mt-6 rounded-2xl border border-red-400/25 bg-red-400/10 p-4 text-sm font-bold text-red-200">{error}</div>}
-        <div className="sticky bottom-4 z-30 mt-8 flex gap-3 rounded-[1.4rem] border border-white/10 bg-[#12101d]/90 p-3 shadow-2xl backdrop-blur-xl">
-          <button type="button" onClick={() => router.push("/quizzes")} className="focus-ring min-h-14 rounded-xl px-5 font-bold text-white/50 transition hover:text-white">
-            Cancel
-          </button>
-          <button type="button" onClick={submit} className="glow-button focus-ring min-h-14 flex-1 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-400 font-black text-white">
-            {saved ? "Saved" : quizId ? "Save changes" : "Save quiz"}
-          </button>
-        </div>
+              )}
+            </aside>
+          </form>
+        ) : (
+          <>
+            <div className={styles.workspace}>
+              <section className={styles.mainColumn} aria-label="Quiz editor fields">
+                <section className={styles.setupCard} aria-labelledby="quiz-setup-heading">
+                  <div className={styles.sectionHeading}>
+                    <div><span className={styles.sectionLabel}>Pack setup</span><h2 id="quiz-setup-heading">Name the challenge.</h2></div>
+                    <span className={styles.localBadge}><Icons.Shield size={14} />Browser draft</span>
+                  </div>
+                  <div className={styles.titleGrid}>
+                    <label className={styles.field}><span>Quiz title</span><input value={quiz.title} onChange={(event) => setQuiz({ ...quiz, title: event.target.value })} placeholder="Intro to Tiny Dinosaurs" /></label>
+                    <label className={styles.field}><span>Cover mark</span><input value={quiz.emoji} onChange={(event) => setQuiz({ ...quiz, emoji: event.target.value.slice(0, 4) })} className={styles.coverInput} aria-describedby="cover-mark-hint" /><small id="cover-mark-hint">Up to four characters.</small></label>
+                  </div>
+                  <label className={styles.field}><span>Description</span><textarea rows={3} value={quiz.description} onChange={(event) => setQuiz({ ...quiz, description: event.target.value })} placeholder="Tell players what this set is about..." /></label>
+                  <div className={styles.twoColumn}>
+                    <label className={styles.field}><span>Category</span><input value={quiz.category} onChange={(event) => setQuiz({ ...quiz, category: event.target.value })} placeholder="Science" /></label>
+                    <SelectField label="Difficulty" value={quiz.difficulty} onChange={(value) => setQuiz({ ...quiz, difficulty: value as Difficulty })} options={["Easy", "Medium", "Hard"]} />
+                  </div>
+                </section>
+
+                <div className={styles.questionsHeading}>
+                  <div><span className={styles.sectionLabel}>Round content</span><h2>Write the questions.</h2><p>{quiz.questions.length} question{quiz.questions.length === 1 ? "" : "s"} in this pack</p></div>
+                  <button type="button" onClick={() => setQuiz((current) => ({ ...current, questions: [...current.questions, newQuestion()] }))}><Icons.Plus size={17} />Add question</button>
+                </div>
+
+                <div className={styles.questionList}>
+                  {quiz.questions.map((question, index) => (
+                    <article key={question.id} className={styles.questionCard} aria-labelledby={`question-${question.id}-title`}>
+                      <div className={styles.questionTopline}>
+                        <div><span>Question {String(index + 1).padStart(2, "0")}</span><strong id={`question-${question.id}-title`}>{question.prompt.trim() || "Untitled question"}</strong></div>
+                        {pendingRemove === index ? (
+                          <div className={styles.removeConfirm}><span>Remove?</span><button type="button" onClick={() => setPendingRemove(null)}>Keep</button><button type="button" onClick={() => removeQuestion(index)}>Remove</button></div>
+                        ) : <button type="button" onClick={() => setPendingRemove(index)} className={styles.removeButton}><Icons.Trash size={15} />Remove</button>}
+                      </div>
+                      <label className={styles.field}><span>Prompt</span><textarea rows={2} value={question.prompt} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} placeholder="What fact will separate legends from guessers?" /></label>
+                      <fieldset className={styles.choices}>
+                        <legend>Answer choices · select the correct one</legend>
+                        {question.choices.map((choice, choiceIndex) => {
+                          const correct = question.correctIndex === choiceIndex;
+                          return (
+                            <label key={choiceIndex} className={correct ? styles.correctChoice : undefined}>
+                              <input type="radio" name={`correct-${question.id}`} checked={correct} onChange={() => updateQuestion(index, { correctIndex: choiceIndex })} aria-label={`Mark choice ${String.fromCharCode(65 + choiceIndex)} correct`} />
+                              <span className={styles.choiceLetter}>{String.fromCharCode(65 + choiceIndex)}</span>
+                              <input value={choice} onChange={(event) => updateChoice(index, choiceIndex, event.target.value)} placeholder={`Choice ${String.fromCharCode(65 + choiceIndex)}`} />
+                              {correct && <small><Icons.Check size={13} />Correct</small>}
+                            </label>
+                          );
+                        })}
+                      </fieldset>
+                      <div className={styles.explanationGrid}>
+                        <label className={styles.field}><span>Explanation · optional</span><input value={question.explanation ?? ""} onChange={(event) => updateQuestion(index, { explanation: event.target.value })} placeholder="Why is that the right answer?" /></label>
+                        <SelectField label="Suggested time" value={String(question.timeLimit)} onChange={(value) => updateQuestion(index, { timeLimit: Number(value) })} options={["8", "10", "12", "15", "20", "30"]} suffix=" sec" />
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+
+              <aside className={styles.inspector}>
+                <span className={styles.sectionLabel}>Pack health</span>
+                <h2>{completion === 100 ? "Ready for review." : "Draft in progress."}</h2>
+                <div className={styles.progressTrack} role="progressbar" aria-label="Complete questions" aria-valuemin={0} aria-valuemax={100} aria-valuenow={completion}><span style={{ width: `${completion}%` }} /></div>
+                <p><strong>{completeQuestions}</strong> of <strong>{quiz.questions.length}</strong> questions have a prompt and four choices.</p>
+                <dl>
+                  <div><dt>Difficulty</dt><dd>{quiz.difficulty}</dd></div>
+                  <div><dt>Category</dt><dd>{quiz.category.trim() || "Not set"}</dd></div>
+                  <div><dt>Storage</dt><dd>This browser</dd></div>
+                </dl>
+                <div className={styles.inspectorNote}><Icons.AlertCircle size={17} /><p><b>Review generated facts.</b> The AI generator is a draft tool, not a verified knowledge source.</p></div>
+              </aside>
+            </div>
+
+            <div className={styles.saveBar}>
+              <div><span>{saved ? "Saved to your browser" : "Not saved yet"}</span><small>Quiz packs do not sync to another device.</small></div>
+              <div><button type="button" onClick={() => router.push("/quizzes")} className={styles.cancelButton}>Cancel</button><button type="button" onClick={submit} disabled={saved} className={styles.saveButton}>{saved ? <><Icons.Check size={18} />Saved</> : <>{quizId ? "Save changes" : "Save quiz"}<Icons.ArrowRight size={18} /></>}</button></div>
+            </div>
+          </>
+        )}
       </div>
     </PageShell>
   );
+}
+
+function SelectField({ label, value, options, onChange, suffix = "" }: { label: string; value: string; options: readonly string[]; onChange: (value: string) => void; suffix?: string }) {
+  return <label className={styles.field}><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option} value={option}>{option}{suffix}</option>)}</select></label>;
 }

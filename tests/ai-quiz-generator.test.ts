@@ -471,8 +471,12 @@ test("manual quiz editor workflow remains present and AI requests stay server-ro
   const editor = readFileSync("components/quiz-editor.tsx", "utf8");
   const route = readFileSync("app/api/quiz-generator/route.ts", "utf8");
   assert.match(editor, /Manual builder/);
+  assert.match(editor, /Generate with AI/);
+  assert.match(editor, /Secure editable draft/);
   assert.match(editor, /Save quiz/);
+  assert.match(editor, /maxLength=\{120\}/);
   assert.match(editor, /fetch\("\/api\/quiz-generator"/);
+  assert.doesNotMatch(editor, /Instant local draft|No network AI call|generateQuiz\(/);
   assert.match(editor, /generatingRef\.current/);
   assert.match(editor, /if \(generatingRef\.current\) return/);
   assert.match(editor, /generationController\.current !== controller/);

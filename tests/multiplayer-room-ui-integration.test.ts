@@ -391,11 +391,14 @@ test("production UI is isolated from legacy room authority and raw RPC usage", (
   assert.doesNotMatch(hostSource, /import\s*\{[^}]*\bcreateRoom\b[^}]*\}\s*from\s*["']@\/lib\/storage["']/);
   assert.doesNotMatch(hostSource, /\?host=1/);
   assert.match(hostSource, /createDemoRoom\(settings\)/);
+  assert.match(hostSource, /multiplayerRoomClient\.createRoom\(buildCreateRoomRpcInput/);
+  assert.match(hostSource, /settings: \{ \.\.\.settings, botOption: 0 \}/);
   assert.match(hostSource, /\?demo=1/);
   assert.doesNotMatch(joinSource, /\bgetRoom\s*\(/);
   assert.match(joinSource, /cleanCode === LANDING_DEMO_CODE[\s\S]+joinRoom\(cleanCode/);
   assert.match(joinSource, /multiplayerRoomClient\.lookupRoom/);
   assert.match(joinSource, /multiplayerRoomClient\.joinRoom/);
+  assert.doesNotMatch(joinSource, /joinTimerRef/);
   assert.match(routeSource, /transport === "local-demo"[\s\S]+RoomGame[\s\S]+MultiplayerLobby/);
   assert.doesNotMatch(lobbySource, /getRoom|subscribeRoom|updateRoom|BroadcastChannel/);
   assert.match(lobbySource, /lobbyPlayerRole\(player\.id, currentPlayerId, room\.hostPlayerId\)/);

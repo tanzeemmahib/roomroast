@@ -2,13 +2,13 @@ import { AppNav } from "./app-nav";
 
 export function PageShell({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[var(--background)] text-[var(--text-primary)] transition-colors duration-200">
+    <div className="relative min-h-screen overflow-hidden bg-[var(--background)] text-[var(--text-primary)] transition-colors duration-200">
       <div className="soft-grid pointer-events-none absolute inset-0" />
       <div className="room-theme-line room-theme-line-top pointer-events-none absolute left-0 top-28 h-px w-2/3" />
       <div className="room-theme-line room-theme-line-bottom pointer-events-none absolute bottom-20 right-0 h-px w-1/2" />
       <AppNav />
-      <div id="main-content" className={`relative z-10 mx-auto w-full px-5 pb-16 pt-5 sm:px-8 ${wide ? "max-w-7xl" : "max-w-5xl"}`}>{children}</div>
-    </main>
+      <main id="main-content" className={`relative z-10 mx-auto w-full px-5 pb-16 pt-5 sm:px-8 ${wide ? "max-w-7xl" : "max-w-5xl"}`}>{children}</main>
+    </div>
   );
 }
 

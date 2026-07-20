@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import { LeaderboardPage } from "@/components/account/leaderboard-page";
 
-export const metadata: Metadata = { title: "Leaderboard · RoomRoast", description: "RoomRoast scores and recent winners." };
+export const metadata: Metadata = { title: "Saved results", description: "Review RoomRoast scoreboards stored on this device." };
 
-export default function LeaderboardRoute() {
-  return <LeaderboardPage />;
-}
+export default function LeaderboardRoute() { return <LeaderboardPage />; }

@@ -3,35 +3,34 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { RoomRoastLogo } from "@/components/brand/roomroast-logo";
 import { Icons } from "@/components/ui/icons";
-import { LogoArt } from "@/components/ui/logo-art";
 import { useAuth } from "@/hooks/useAuth";
-import styles from "./navbar.module.css";
 
 const SOUND_KEY = "roomroast:sound-enabled";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className="brand focus-ring" aria-label="RoomRoast home">
-      <LogoArt compact={compact} />
+      <span className={`brand-lockup${compact ? " brand-lockup-compact" : ""}`} aria-hidden="true">
+        <RoomRoastLogo decorative sizes={compact ? "44px" : "(max-width: 720px) 150px, 190px"} />
+      </span>
     </Link>
   );
 }
 
-export function Navbar({ minimal = false, homepage = false }: { minimal?: boolean; homepage?: boolean }) {
+export function Navbar({ minimal = false }: { minimal?: boolean }) {
   const pathname = usePathname();
   const { user, loading } = useAuth();
   const [sound, setSound] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const links = [
     { href: "/quizzes", label: "Quiz Sets", icon: Icons.Library },
-    { href: "/host", label: "Host", icon: Icons.Flame },
-    { href: "/join", label: "Join", icon: Icons.Users },
-    { href: "/leaderboard", label: "Leaderboard", icon: Icons.Trophy },
     { href: "/modes", label: "Modes", icon: Icons.Gamepad },
+    { href: "/leaderboard", label: "Leaderboard", icon: Icons.Trophy },
   ];
 
   useEffect(() => {
@@ -46,24 +45,43 @@ export function Navbar({ minimal = false, homepage = false }: { minimal?: boolea
   }, []);
 
   useEffect(() => {
-    if (!menuOpen) return;
-    menuRef.current?.querySelector<HTMLElement>("a")?.focus();
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setMenuOpen(false);
-      menuButtonRef.current?.focus();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [menuOpen]);
-
-  useEffect(() => {
-    if (!homepage) return;
-    const update = () => setScrolled(window.scrollY > 12);
+    const update = () => setScrolled(window.scrollY > 18);
     update();
     window.addEventListener("scroll", update, { passive: true });
     return () => window.removeEventListener("scroll", update);
-  }, [homepage]);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    menuRef.current?.querySelector<HTMLElement>("a")?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleMenuKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab" || !menuRef.current) return;
+      const focusable = Array.from(menuRef.current.querySelectorAll<HTMLElement>("a, button:not([disabled])"));
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", handleMenuKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleMenuKeyDown);
+    };
+  }, [menuOpen]);
 
   function toggleSound() {
     setSound((value) => {
@@ -91,7 +109,7 @@ export function Navbar({ minimal = false, homepage = false }: { minimal?: boolea
   }
 
   return (
-    <header className={`navbar${homepage ? ` ${styles.homeNav}${scrolled ? ` ${styles.scrolled}` : ""}` : ""}`}>
+    <header className={`navbar${scrolled ? " navbar-scrolled" : ""}`}>
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <Brand />
       {!minimal && (
@@ -111,18 +129,23 @@ export function Navbar({ minimal = false, homepage = false }: { minimal?: boolea
         </button>
         {!minimal && (
           <>
+            <Link href="/join" className={`nav-action nav-action-join${pathname === "/join" ? " active" : ""}`}>
+              <Icons.Users size={17} />
+              <span>Join</span>
+            </Link>
+            <Link href="/host" className={`nav-action nav-action-host${pathname === "/host" ? " active" : ""}`}>
+              <Icons.Flame size={17} />
+              <span>Host game</span>
+            </Link>
             <div className="auth-nav-actions" aria-label="Account actions">
               {!loading && user ? (
-                <Link href="/dashboard" className={`auth-nav-link auth-nav-signup${pathname === "/dashboard" ? " active" : ""}`}>
+                <Link href="/dashboard" className={`auth-nav-link${pathname === "/dashboard" ? " active" : ""}`}>
                   {user.name.split(" ")[0] || "Profile"}
                 </Link>
               ) : (
                 <>
                   <Link href="/login" className={`auth-nav-link auth-nav-login${pathname === "/login" ? " active" : ""}`}>
                     Login
-                  </Link>
-                  <Link href="/signup" className={`auth-nav-link auth-nav-signup${pathname === "/signup" ? " active" : ""}`}>
-                    Sign up
                   </Link>
                 </>
               )}
@@ -142,20 +165,34 @@ export function Navbar({ minimal = false, homepage = false }: { minimal?: boolea
         )}
       </div>
       {!minimal && menuOpen && (
-        <nav ref={menuRef} className="navbar-mobile-panel" id="mobile-nav" aria-label="Mobile navigation">
-          {renderNavLinks(true)}
-          {!loading && user ? (
-            <>
-              <Link href="/dashboard" onClick={() => setMenuOpen(false)}>Dashboard</Link>
-              <Link href="/profile" onClick={() => setMenuOpen(false)}>Profile</Link>
-            </>
-          ) : (
-            <>
-              <Link href="/login" onClick={() => setMenuOpen(false)}>Login</Link>
-              <Link href="/signup" onClick={() => setMenuOpen(false)}>Sign up</Link>
-            </>
-          )}
-        </nav>
+        <div ref={menuRef} className="navbar-mobile-panel" id="mobile-nav" role="dialog" aria-label="Mobile navigation" aria-modal="true">
+          <div className="mobile-nav-heading">
+            <span>Room menu</span>
+            <button type="button" className="icon-button" aria-label="Close navigation" onClick={() => setMenuOpen(false)}>
+              <Icons.X />
+            </button>
+          </div>
+          <Link href="/host" className="mobile-nav-primary" onClick={() => setMenuOpen(false)}>
+            <Icons.Flame size={19} /> Host a game <Icons.ArrowRight size={17} />
+          </Link>
+          <Link href="/join" className="mobile-nav-secondary" onClick={() => setMenuOpen(false)}>
+            <Icons.Users size={19} /> Enter room code
+          </Link>
+          <div className="mobile-nav-links">{renderNavLinks(true)}</div>
+          <div className="mobile-nav-account">
+            {!loading && user ? (
+              <>
+                <Link href="/dashboard" onClick={() => setMenuOpen(false)}>Dashboard</Link>
+                <Link href="/profile" onClick={() => setMenuOpen(false)}>Profile</Link>
+              </>
+            ) : (
+              <>
+                <Link href="/login" onClick={() => setMenuOpen(false)}>Login</Link>
+                <Link href="/signup" onClick={() => setMenuOpen(false)}>Create account</Link>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </header>
   );

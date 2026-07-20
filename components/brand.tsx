@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { LogoArt } from "@/components/ui/logo-art";
+import { RoomRoastLogo } from "@/components/brand/roomroast-logo";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className="focus-ring inline-flex items-center gap-2.5 rounded-xl" aria-label="RoomRoast home">
-      <LogoArt compact={compact} />
+      <span className={`brand-lockup${compact ? " brand-lockup-compact" : ""}`} aria-hidden="true">
+        <RoomRoastLogo decorative sizes={compact ? "44px" : "190px"} />
+      </span>
     </Link>
   );
 }

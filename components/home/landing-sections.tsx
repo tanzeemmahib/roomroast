@@ -1,175 +1,417 @@
-import Image from "next/image";
+"use client";
+
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import { RoomRoastMascot } from "@/components/brand/mascot";
+import { MascotReaction } from "@/components/reactions/mascot-reaction";
 import { Icons } from "@/components/ui/icons";
-import styles from "./homepage.module.css";
+import { GAME_MODE_BY_ID, type GameModeConfig } from "@/lib/game/modes";
+import { DEMO_QUIZZES } from "@/lib/quiz-data";
+import styles from "./landing-sections.module.css";
 
-type PreviewProps = { children: ReactNode; label: string };
+const roomSteps = [
+  { id: "pick", index: "01", title: "Pick or generate", detail: "Start with a built-in pack, write your own, or review an assisted draft.", Icon: Icons.Library },
+  { id: "share", index: "02", title: "Share one code", detail: "The room joins in a browser. No install and no player account required.", Icon: Icons.Users },
+  { id: "play", index: "03", title: "Play, react, climb", detail: "Answers lock, reactions land, and the board moves after every reveal.", Icon: Icons.Trophy },
+] as const;
 
-function SectionHeading({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
+const featuredModes = [
+  { ...GAME_MODE_BY_ID.classic, status: "Core loop" },
+  { ...GAME_MODE_BY_ID.speed, status: "Core loop" },
+  { ...GAME_MODE_BY_ID.guard, status: "Core loop" },
+] as const;
+
+const reactionOptions = [
+  { id: "blush", label: "Blush", copy: "Theo takes the compliment." },
+  { id: "celebration", label: "Celebrate", copy: "Nora jumps two places." },
+  { id: "defeat", label: "Defeat", copy: "Mina meets the correct answer." },
+] as const;
+
+const hostMoments = [
+  { id: "players", label: "Players join", value: "5 / 8", Icon: Icons.Users },
+  { id: "ready", label: "Room ready", value: "Connected", Icon: Icons.Wifi },
+  { id: "start", label: "Start game", value: "Host control", Icon: Icons.Play },
+  { id: "scores", label: "Scores move", value: "+1,240", Icon: Icons.Zap },
+  { id: "results", label: "Final board", value: "8 / 8", Icon: Icons.Trophy },
+] as const;
+
+const spotlightIds = ["general-knowledge", "video-games", "computer-science"];
+const spotlightQuizzes = spotlightIds.flatMap((id) => {
+  const quiz = DEMO_QUIZZES.find((candidate) => candidate.id === id);
+  return quiz ? [quiz] : [];
+});
+
+function useRovingSelection(length: number) {
+  const [active, setActive] = useState(0);
+  const refs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % length;
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + length) % length;
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    setActive(next);
+    refs.current[next]?.focus();
+  }
+
+  return { active, setActive, refs, onKeyDown };
+}
+
+function SectionIntro({ eyebrow, title, accent, body, id }: { eyebrow: string; title: string; accent: string; body: string; id: string }) {
   return (
-    <header className={styles.sectionHeading}>
+    <header className={styles.sectionIntro}>
       <span>{eyebrow}</span>
-      <h2>{title}</h2>
-      <p>{children}</p>
+      <h2 id={id}>{title} <em>{accent}</em></h2>
+      <p>{body}</p>
     </header>
   );
 }
 
-function ProductPreview({ children, label }: PreviewProps) {
+function FlowPreview({ id }: { id: (typeof roomSteps)[number]["id"] }) {
+  if (id === "pick") {
+    return (
+      <div className={styles.pickPreview}>
+        <span className={styles.previewLabel}>Quiz selected</span>
+        <article>
+          <span className={styles.packCode}>GK</span>
+          <div><strong>The Everything Test</strong><small>8 questions · Built-in demo</small></div>
+          <Icons.Check size={18} />
+        </article>
+        <div className={styles.questionLines} aria-hidden="true"><i /><i /><i /></div>
+      </div>
+    );
+  }
+
+  if (id === "share") {
+    return (
+      <div className={styles.sharePreview}>
+        <span className={styles.previewLabel}>Room ready</span>
+        <small>ROOM CODE</small>
+        <strong>RR482</strong>
+        <div className={styles.playerRow} aria-label="Four demo players waiting">
+          {["N", "T", "M", "Y"].map((initial) => <span key={initial}>{initial}</span>)}
+          <b><i /> 4 connected</b>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className={styles.productPreview}>
-      <div className={styles.previewBar}><i /><i /><i /><span>{label}</span></div>
-      <div className={styles.previewBody}>{children}</div>
+    <div className={styles.playPreview}>
+      <div><span>Question 5 / 8</span><b>12s</b></div>
+      <h3>Which planet has the shortest day?</h3>
+      <div className={styles.miniAnswers}>
+        <span><b>A</b> Earth</span>
+        <span className={styles.miniAnswerActive}><b>B</b> Jupiter <Icons.Check size={14} /></span>
+      </div>
+      <p><Icons.Zap size={15} /> Answer accepted <strong>+1,240</strong></p>
     </div>
   );
 }
 
-function JoinPreview() {
+function RoomFlow() {
+  const tabs = useRovingSelection(roomSteps.length);
+  const activeStep = roomSteps[tabs.active];
+
   return (
-    <ProductPreview label="Join a room">
-      <span className={styles.previewKicker}>Room code</span>
-      <strong className={styles.roomCode}>RR-482</strong>
-      <span className={styles.fakeButton}>Join room <Icons.ArrowRight size={14} /></span>
-    </ProductPreview>
+    <section className={styles.section} aria-labelledby="room-flow-title">
+      <SectionIntro
+        id="room-flow-title"
+        eyebrow="The whole room in three moves"
+        title="Easy to start."
+        accent="Hard to stay quiet."
+        body="One host sets the round. Everyone else joins from a phone or browser. The game handles the pressure."
+      />
+      <div className={styles.flowLayout}>
+        <div className={styles.flowTabs} role="tablist" aria-label="How RoomRoast works" aria-orientation="vertical">
+          {roomSteps.map((step, index) => {
+            const selected = tabs.active === index;
+            const StepIcon = step.Icon;
+            return (
+              <button
+                key={step.id}
+                ref={(node) => { tabs.refs.current[index] = node; }}
+                type="button"
+                role="tab"
+                id={`flow-tab-${step.id}`}
+                aria-selected={selected}
+                aria-controls="flow-preview"
+                tabIndex={selected ? 0 : -1}
+                className={selected ? styles.flowTabActive : styles.flowTab}
+                onClick={() => tabs.setActive(index)}
+                onKeyDown={(event) => tabs.onKeyDown(event, index)}
+              >
+                <span className={styles.stepIndex}>{step.index}</span>
+                <span className={styles.stepIcon}><StepIcon size={19} /></span>
+                <span><strong>{step.title}</strong><small>{step.detail}</small></span>
+                <Icons.ArrowRight size={17} />
+              </button>
+            );
+          })}
+        </div>
+        <div id="flow-preview" role="tabpanel" aria-labelledby={`flow-tab-${activeStep.id}`} className={styles.flowPreview}>
+          <div className={styles.previewChrome}><span><i /> Live product walkthrough</span><b>{activeStep.index} / 03</b></div>
+          <FlowPreview id={activeStep.id} />
+        </div>
+      </div>
+    </section>
   );
 }
 
-function ModePreview() {
+function ModePreview({ mode }: { mode: GameModeConfig }) {
   return (
-    <ProductPreview label="Choose a mode">
-      <div className={styles.modeChoice}><Icons.Brain size={18} /><span><b>Roast Smart</b><small>Personal prompts</small></span><Icons.Check size={16} /></div>
-      <div className={styles.modeChoiceMuted}><Icons.Zap size={18} /><span><b>Quiz Hard</b><small>Fast questions</small></span></div>
-    </ProductPreview>
+    <div className={styles.modePreview} style={{ "--mode-accent": mode.accent } as React.CSSProperties}>
+      <div className={styles.modeHud}>
+        <span>{mode.icon}</span>
+        <div><small>Selected ruleset</small><strong>{mode.name}</strong></div>
+        <b>Ready</b>
+      </div>
+      <p>{mode.tagline}</p>
+      <div className={styles.ruleList}>
+        {mode.rules.slice(0, 3).map((rule) => <span key={rule}><Icons.Check size={15} /> {rule}</span>)}
+      </div>
+      <div className={styles.scoringStrip}><span>Scoring model</span><b>{mode.scoringModel}</b></div>
+      <Link href={`/host?mode=${mode.id}`}>Host {mode.name} <Icons.ArrowRight size={17} /></Link>
+    </div>
   );
 }
 
-function AnswerPreview() {
+function ModeShowcase() {
+  const tabs = useRovingSelection(featuredModes.length);
+  const selected = featuredModes[tabs.active];
   return (
-    <ProductPreview label="Answer live">
-      <div className={styles.previewMeta}><span>Question 4 / 8</span><b>12 sec</b></div>
-      <p className={styles.previewQuestion}>Who would survive longest in a haunted IKEA?</p>
-      <div className={styles.answerBox}>Type your answer… <Icons.Send size={15} /></div>
-    </ProductPreview>
+    <section className={`${styles.section} ${styles.modeSection}`} aria-labelledby="modes-title">
+      <SectionIntro
+        id="modes-title"
+        eyebrow="Pick the room energy"
+        title="One arena."
+        accent="Three honest ways in."
+        body="These modes use the live core loop today. Experimental rules remain clearly labelled on the full modes page."
+      />
+      <div className={styles.modeLayout}>
+        <div className={styles.modeTabs} role="tablist" aria-label="Featured game modes">
+          {featuredModes.map((mode, index) => {
+            const selectedMode = tabs.active === index;
+            return (
+              <button
+                key={mode.id}
+                ref={(node) => { tabs.refs.current[index] = node; }}
+                type="button"
+                role="tab"
+                id={`mode-tab-${mode.id}`}
+                aria-selected={selectedMode}
+                aria-controls="mode-preview"
+                tabIndex={selectedMode ? 0 : -1}
+                className={selectedMode ? styles.modeTabActive : styles.modeTab}
+                onClick={() => tabs.setActive(index)}
+                onKeyDown={(event) => tabs.onKeyDown(event, index)}
+              >
+                <span style={{ color: mode.accent }}>{mode.icon}</span>
+                <span><strong>{mode.name}</strong><small>{mode.tagline}</small></span>
+                <b>{mode.status}</b>
+              </button>
+            );
+          })}
+          <Link href="/modes" className={styles.allModesLink}>Compare every mode <Icons.ArrowRight size={16} /></Link>
+        </div>
+        <div id="mode-preview" role="tabpanel" aria-labelledby={`mode-tab-${selected.id}`}>
+          <ModePreview mode={selected} />
+        </div>
+      </div>
+    </section>
   );
 }
 
-function VotePreview() {
+function ReactionShowcase() {
+  const [active, setActive] = useState<(typeof reactionOptions)[number]["id"]>("celebration");
+  const reaction = reactionOptions.find((item) => item.id === active) ?? reactionOptions[1];
   return (
-    <ProductPreview label="Vote anonymously">
-      <span className={styles.previewKicker}>Best answer</span>
-      <div className={styles.voteOption}><span>A</span><b>Sam. They already live on meatballs.</b></div>
-      <div className={styles.voteOptionMuted}><span>B</span><b>Definitely not Chris.</b></div>
-    </ProductPreview>
+    <section className={styles.section} aria-labelledby="reactions-title">
+      <SectionIntro
+        id="reactions-title"
+        eyebrow="Reactions belong to the round"
+        title="The scoreboard moves."
+        accent="So does the room."
+        body="Approved mascot reactions use dedicated edge lanes, stay finite, and never cover the question or answer controls."
+      />
+      <div className={styles.reactionLayout}>
+        <div className={styles.reactionStage}>
+          <header><span><i /> Reveal complete</span><b>Question 5 / 8</b></header>
+          <div className={styles.reactionQuestion}><small>Correct answer</small><strong>B · Jupiter</strong><span>5 of 6 players answered</span></div>
+          <ol className={styles.reactionBoard}>
+            <li><b>01</b><span>Nora</span><strong>8,420</strong><em>▲ 2</em></li>
+            <li><b>02</b><span>Theo</span><strong>7,960</strong><em>—</em></li>
+            <li><b>03</b><span>Mina</span><strong>7,110</strong><em>▼ 1</em></li>
+          </ol>
+          <div className={styles.reactionBubble} key={reaction.id}>
+            <MascotReaction reaction={reaction.id} decorative className={styles.reactionArt} sizes="150px" />
+            <span><b>{reaction.label}</b>{reaction.copy}</span>
+          </div>
+        </div>
+        <div className={styles.reactionPicker}>
+          <span>Approved reactions available now</span>
+          {reactionOptions.map((option) => (
+            <button key={option.id} type="button" aria-pressed={active === option.id} onClick={() => setActive(option.id)}>
+              <MascotReaction reaction={option.id} decorative className={styles.reactionThumb} sizes="64px" />
+              <span><strong>{option.label}</strong><small>{option.copy}</small></span>
+              {active === option.id && <Icons.Check size={17} />}
+            </button>
+          ))}
+          <p>Additional source reactions remain unavailable until their expression labels and edge artifacts are corrected.</p>
+        </div>
+      </div>
+    </section>
   );
 }
 
-function AwardsPreview() {
+function AIWorkflow() {
+  const generatedQuestions = [
+    "Which city hosted the first modern Olympic Games?",
+    "How many rings appear on the Olympic flag?",
+    "Which event combines skiing and rifle shooting?",
+  ];
   return (
-    <ProductPreview label="Final awards">
-      <div className={styles.awardIcon}><Icons.Trophy size={23} /></div>
-      <span className={styles.previewKicker}>Chaos champion</span>
-      <strong className={styles.winner}>Nora</strong>
-      <p className={styles.awardCopy}>Most convincing. Least trustworthy.</p>
-    </ProductPreview>
+    <section className={`${styles.section} ${styles.aiSection}`} aria-labelledby="ai-title">
+      <SectionIntro
+        id="ai-title"
+        eyebrow="Assisted creation, with an edit button"
+        title="Topic in."
+        accent="Playable draft out."
+        body="RoomRoast turns a bounded topic into structured questions, then keeps every answer editable before you save or host."
+      />
+      <div className={styles.aiWorkspace}>
+        <div className={styles.promptPanel}>
+          <span className={styles.workspaceLabel}><Icons.Wand size={16} /> Creation prompt</span>
+          <div className={styles.promptValue}>Olympic history for a family game night</div>
+          <dl>
+            <div><dt>Questions</dt><dd>8</dd></div>
+            <div><dt>Difficulty</dt><dd>Mixed</dd></div>
+            <div><dt>Format</dt><dd>Multiple choice</dd></div>
+          </dl>
+          <Link href="/quizzes/new?mode=ai">Open the assisted generator <Icons.ArrowRight size={16} /></Link>
+          <small>The secure generator returns a structured editable draft. Review every answer before saving or hosting it.</small>
+        </div>
+        <div className={styles.generatedPanel}>
+          <header><span>Draft preview</span><b><i /> Ready to review</b></header>
+          <ol>
+            {generatedQuestions.map((question, index) => (
+              <li key={question}><span>0{index + 1}</span><div><strong>{question}</strong><small>4 answers · 1 correct</small></div><Icons.Edit size={16} /></li>
+            ))}
+          </ol>
+          <div className={styles.generatedActions}><span><Icons.Check size={15} /> Structured and editable</span><b>Save or host after review</b></div>
+        </div>
+      </div>
+    </section>
   );
 }
 
-const steps = [
-  { number: "01", title: "Create a room", text: "Choose a quiz or a roast-ready round and get a room code instantly.", Preview: JoinPreview },
-  { number: "02", title: "Friends join with a code", text: "Everyone opens RoomRoast in their browser. No installs, accounts, or awkward setup.", Preview: ModePreview },
-  { number: "03", title: "Pick a mode and play", text: "Answer, vote, reveal, and let the room decide who deserves the final award.", Preview: AnswerPreview },
-] as const;
+function HostExperience() {
+  const tabs = useRovingSelection(hostMoments.length);
+  const active = hostMoments[tabs.active];
+  const ActiveIcon = active.Icon;
+  return (
+    <section className={styles.section} aria-labelledby="host-title">
+      <SectionIntro
+        id="host-title"
+        eyebrow="The host runs the room"
+        title="Prepare once."
+        accent="Stay in control."
+        body="The host sees who is connected, when the round can start, and how the board changes—without managing an admin dashboard."
+      />
+      <div className={styles.hostLayout}>
+        <div className={styles.hostTimeline} role="tablist" aria-label="Host game sequence">
+          {hostMoments.map((moment, index) => {
+            const MomentIcon = moment.Icon;
+            const selected = tabs.active === index;
+            return (
+              <button
+                key={moment.id}
+                ref={(node) => { tabs.refs.current[index] = node; }}
+                type="button"
+                role="tab"
+                id={`host-tab-${moment.id}`}
+                aria-selected={selected}
+                aria-controls="host-preview"
+                tabIndex={selected ? 0 : -1}
+                onClick={() => tabs.setActive(index)}
+                onKeyDown={(event) => tabs.onKeyDown(event, index)}
+              >
+                <span><MomentIcon size={17} /></span><strong>{moment.label}</strong><small>{moment.value}</small>
+              </button>
+            );
+          })}
+        </div>
+        <div id="host-preview" role="tabpanel" aria-labelledby={`host-tab-${active.id}`} className={styles.hostConsole}>
+          <header><span><i /> Host connected</span><b>RR482</b></header>
+          <div className={styles.hostMoment} key={active.id}>
+            <span><ActiveIcon size={28} /></span>
+            <small>Live host state</small>
+            <h3>{active.label}</h3>
+            <strong>{active.value}</strong>
+          </div>
+          <div className={styles.hostPlayers} aria-label="Five joined demo players">{["N", "T", "M", "J", "Y"].map((name) => <span key={name}>{name}</span>)}</div>
+          <Link href="/host">Prepare a room <Icons.ArrowRight size={17} /></Link>
+        </div>
+      </div>
+    </section>
+  );
+}
 
-const features = [
-  { title: "AI-hosted rounds", text: "A sharp host keeps the pace moving and the room focused on the fun.", Icon: Icons.Bot },
-  { title: "Made for your group", text: "Prompts adapt to the people playing, so every round feels personal.", Icon: Icons.Brain },
-  { title: "Anonymous answers", text: "Say the bold thing, then watch everyone argue over who wrote it.", Icon: Icons.EyeOff },
-  { title: "Live multiplayer", text: "One shared room keeps answers, voting, reveals, and scores in sync.", Icon: Icons.Users },
-] as const;
+function QuizLibrary() {
+  return (
+    <section className={styles.section} aria-labelledby="library-title">
+      <div className={styles.libraryHeading}>
+        <SectionIntro
+          id="library-title"
+          eyebrow="Play-ready quiz packs"
+          title="Pick a pack."
+          accent="Make it personal."
+          body="Start with real built-in sets, then edit, duplicate, or host from the library."
+        />
+        <Link href="/quizzes">Browse the library <Icons.ArrowRight size={16} /></Link>
+      </div>
+      <div className={styles.quizGrid}>
+        {spotlightQuizzes.map((quiz) => (
+          <article key={quiz.id} className={styles.quizCard}>
+            <div><span>{quiz.category.slice(0, 2).toUpperCase()}</span><b>Built-in demo</b></div>
+            <small>{quiz.category} · {quiz.difficulty}</small>
+            <h3>{quiz.title}</h3>
+            <p>{quiz.description}</p>
+            <footer><span>{quiz.questions.length} questions</span><Link href={`/quizzes/${quiz.id}/play`}>Preview <Icons.ArrowRight size={15} /></Link></footer>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function FinalCta() {
+  return (
+    <section className={styles.finalCta} aria-labelledby="final-cta-title">
+      <div className={styles.finalMascot} aria-hidden="true"><RoomRoastMascot decorative variant="expressive" sizes="(max-width: 680px) 230px, 360px" /></div>
+      <div className={styles.finalCopy}>
+        <span>The room is waiting</span>
+        <h2 id="final-cta-title">Ready to make the scoreboard personal?</h2>
+        <p>Host a round now, or bring the code your host just dropped.</p>
+        <div><Link href="/host"><Icons.Flame size={19} /> Host a game <Icons.ArrowRight size={17} /></Link><Link href="/join"><Icons.Scan size={19} /> Enter room code</Link></div>
+      </div>
+    </section>
+  );
+}
 
 export function LandingSections() {
   return (
-    <>
-      <section className={styles.section} id="how-it-works" aria-labelledby="how-heading">
-        <SectionHeading eyebrow="How it works" title="Three steps. One loud room.">
-          Setup takes less time than choosing what to watch. Share one code and start the round.
-        </SectionHeading>
-        <div className={styles.stepsGrid}>
-          {steps.map(({ number, title, text, Preview }) => (
-            <article
-              className={`${styles.stepCard} ${number === "03" ? styles.stepCardMascotAnchor : ""}`}
-              key={number}
-            >
-              <span className={styles.stepNumber}>{number}</span>
-              <h3>{title}</h3>
-              <p>{text}</p>
-              <Preview />
-              {number === "03" ? (
-                <div className={styles.stepMascot} aria-hidden="true">
-                  <Image
-                    src="/roomroast-jester-steps.png"
-                    alt=""
-                    width={1086}
-                    height={1449}
-                    sizes="(max-width: 700px) 0px, (max-width: 820px) 230px, (max-width: 1100px) 26vw, 22vw"
-                  />
-                </div>
-              ) : null}
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section className={`${styles.section} ${styles.productSection}`} aria-labelledby="product-heading">
-        <SectionHeading eyebrow="The real game" title="From room code to final roast.">
-          Every part of the night happens in RoomRoast: joining, choosing, answering, voting, and crowning the winner.
-        </SectionHeading>
-        <div className={styles.productJourney}>
-          <article><span>01 · Join</span><JoinPreview /></article>
-          <article><span>02 · Choose</span><ModePreview /></article>
-          <article><span>03 · Answer</span><AnswerPreview /></article>
-          <article><span>04 · Vote</span><VotePreview /></article>
-          <article><span>05 · Awards</span><AwardsPreview /></article>
-        </div>
-      </section>
-
-      <section className={styles.section} aria-labelledby="features-heading">
-        <SectionHeading eyebrow="Built for chaos" title="The fun parts, engineered properly.">
-          Fast enough for a party, clear enough for first-time players, and personal enough to become an inside joke.
-        </SectionHeading>
-        <div className={styles.featureGrid}>
-          {features.map(({ title, text, Icon }) => (
-            <article className={styles.feature} key={title}>
-              <span><Icon size={21} /></span>
-              <h3>{title}</h3>
-              <p>{text}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <div className={styles.finalCtaStage}>
-        <div className={styles.finalCtaMascot} aria-hidden="true">
-          <Image
-            src="/roomroast-jester-cta.png"
-            alt=""
-            width={640}
-            height={527}
-            sizes="(max-width: 640px) 78vw, (max-width: 1100px) 30vw, 23vw"
-          />
-        </div>
-        <section className={styles.finalCta} aria-labelledby="cta-heading">
-          <div>
-            <span>Ready when your group is</span>
-            <h2 id="cta-heading">Start the room.<br />We’ll bring the chaos.</h2>
-          </div>
-          <div className={styles.buttonRow}>
-            <Link className={`${styles.button} ${styles.buttonPrimary}`} href="/host">Host a game <Icons.ArrowRight size={18} /></Link>
-            <Link className={`${styles.button} ${styles.buttonSecondary}`} href="/join">Join with a code</Link>
-          </div>
-        </section>
-      </div>
-    </>
+    <div className={styles.narrative}>
+      <RoomFlow />
+      <ModeShowcase />
+      <ReactionShowcase />
+      <AIWorkflow />
+      <HostExperience />
+      <QuizLibrary />
+      <FinalCta />
+    </div>
   );
 }

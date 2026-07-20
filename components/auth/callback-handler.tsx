@@ -7,6 +7,7 @@ import type { EmailOtpType } from "@supabase/supabase-js";
 import { Icons } from "@/components/ui/icons";
 import { friendlyAuthError, safeRedirectPath } from "@/lib/auth";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import styles from "./auth.module.css";
 
 const otpTypes = new Set(["signup", "invite", "magiclink", "recovery", "email_change", "email"]);
 
@@ -40,5 +41,23 @@ export function CallbackHandler({ next }: { next?: string }) {
     return () => { active = false; };
   }, [next, router]);
 
-  return <div className="callback-state">{error ? <><span className="callback-icon error"><Icons.AlertCircle size={32} /></span><h2>That link lost its spark.</h2><p>{error}</p><Link className="auth-button auth-button-primary" href="/auth/login"><span>Back to login</span><Icons.ArrowRight size={18} /></Link></> : <><span className="callback-icon"><Icons.Flame size={32} /></span><h2>Opening the arena…</h2><p>Securing your session and warming up the room.</p><div className="auth-loading-line"><i /></div></>}</div>;
+  return (
+    <div className={styles.state} role={error ? "alert" : "status"}>
+      {error ? (
+        <>
+          <span className={`${styles.stateIcon} ${styles.stateIconError}`}><Icons.AlertCircle size={32} /></span>
+          <h2>We could not complete sign-in.</h2>
+          <p>{error}</p>
+          <Link className={`${styles.buttonLink} ${styles.primaryButton}`} href="/auth/login"><span>Back to sign in</span><Icons.ArrowRight size={18} /></Link>
+        </>
+      ) : (
+        <>
+          <span className={styles.stateIcon}><Icons.Flame size={32} /></span>
+          <h2>Finishing sign-in...</h2>
+          <p>Securing your session and opening your dashboard.</p>
+          <div className={styles.loadingLine}><i /></div>
+        </>
+      )}
+    </div>
+  );
 }

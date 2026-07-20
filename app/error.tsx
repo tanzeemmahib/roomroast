@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useEffect } from "react";
+import { RoomRoastLogo } from "@/components/brand/roomroast-logo";
+import { RoomRoastMascot } from "@/components/brand/mascot";
+import { Icons } from "@/components/ui/icons";
 
 export default function AppError({
   error,
@@ -15,28 +18,22 @@ export default function AppError({
   }, [error]);
 
   return (
-    <main className="grid min-h-screen place-items-center bg-[#070912] px-5 text-center text-white">
-      <section className="w-full max-w-xl rounded-[28px] border border-white/12 bg-[#11131d] p-7 shadow-2xl sm:p-10">
-        <p className="text-xs font-black uppercase tracking-[.18em] text-orange-200">Room interrupted</p>
-        <h1 className="display-font mt-4 text-4xl font-black sm:text-6xl">THE ROUND GLITCHED.</h1>
-        <p className="mx-auto mt-4 max-w-md leading-relaxed text-white/55">
-          We could not finish loading this screen. Your room data is still in this browser, so retry before starting over.
-        </p>
-        <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
-          <button
-            type="button"
-            onClick={() => unstable_retry()}
-            className="focus-ring min-h-12 rounded-[14px] bg-white px-5 font-black text-black"
-          >
-            Retry this screen
-          </button>
-          <Link
-            href="/"
-            className="focus-ring inline-flex min-h-12 items-center justify-center rounded-[14px] border border-white/12 bg-white/5 px-5 font-black text-white"
-          >
-            Back to home
-          </Link>
+    <main className="state-page" id="main-content">
+      <Link href="/" className="state-brand focus-ring" aria-label="RoomRoast home">
+        <span aria-hidden="true"><RoomRoastLogo decorative sizes="190px" /></span>
+      </Link>
+      <section className="state-panel" aria-labelledby="error-title">
+        <div className="state-copy">
+          <span className="state-kicker"><i /> Room interrupted</span>
+          <h1 id="error-title">The round hit a snag.</h1>
+          <p>Your room data is still in this browser. Retry this screen first, or head home and start from a known state.</p>
+          {error.digest && <code className="state-reference">Reference {error.digest}</code>}
+          <div className="state-actions">
+            <button type="button" onClick={() => unstable_retry()}><Icons.RotateCcw size={18} /> Retry this screen</button>
+            <Link href="/"><Icons.Home size={18} /> Back to home</Link>
+          </div>
         </div>
+        <div className="state-mascot" aria-hidden="true"><RoomRoastMascot decorative variant="clean" sizes="320px" /></div>
       </section>
     </main>
   );

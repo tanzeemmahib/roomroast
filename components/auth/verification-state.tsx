@@ -6,6 +6,7 @@ import { GlowButton } from "@/components/ui/glow-button";
 import { Icons } from "@/components/ui/icons";
 import { friendlyAuthError, getAuthRedirectUrl } from "@/lib/auth";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
+import styles from "./auth.module.css";
 
 export function VerificationState({ email }: { email?: string }) {
   const [loading, setLoading] = useState(false);
@@ -15,7 +16,7 @@ export function VerificationState({ email }: { email?: string }) {
   async function resend() {
     if (!email) return;
     if (!isSupabaseConfigured || !supabase) {
-      setError("Email verification needs real backend auth. Local demo auth skips verification.");
+      setError("Email verification requires backend authentication. Local demo accounts skip verification.");
       return;
     }
     setLoading(true);
@@ -23,19 +24,19 @@ export function VerificationState({ email }: { email?: string }) {
     setError("");
     const { error: resendError } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: getAuthRedirectUrl("/auth/callback?next=/account") } });
     if (resendError) setError(friendlyAuthError(resendError));
-    else setMessage("Fresh link sent. Check your inbox—and maybe the spam dungeon.");
+    else setMessage("A fresh link is on the way. Check your inbox and spam folder.");
     setLoading(false);
   }
 
   return (
-    <div className="verification-state">
-      <div className="verification-icon" aria-hidden="true"><Icons.Mail size={34} /><span><Icons.Flame size={18} /></span><i /><b /></div>
-      <div className="verification-copy"><h2>Verify your email to unlock the room.</h2><p>We sent a verification link{email ? <> to <strong>{email}</strong></> : " to your inbox"}. Tap it and your seat in the arena is ready.</p></div>
-      <div className="verification-tips"><span><Icons.Check size={15} /> Link is secure</span><span><Icons.Clock size={15} /> Check it soon</span></div>
-      {message && <div className="auth-notice success" role="status"><Icons.Check size={17} />{message}</div>}
-      {error && <div className="auth-notice error" role="alert"><Icons.AlertCircle size={17} />{error}</div>}
-      <GlowButton type="button" variant="secondary" loading={loading} loadingLabel="Sending a fresh link…" onClick={resend} disabled={!email} icon={<Icons.RotateCcw size={18} />}>Resend email</GlowButton>
-      <Link className="auth-text-link" href="/auth/login"><Icons.ArrowLeft size={16} /> Back to login</Link>
+    <div className={styles.state}>
+      <div className={styles.stateIcon} aria-hidden="true"><Icons.Mail size={34} /></div>
+      <div><h2>Verify your email to unlock your account.</h2><p>We sent a verification link{email ? <> to <strong>{email}</strong></> : " to your inbox"}. Open it to finish signing up.</p></div>
+      <div className={styles.stateTips}><span><Icons.Check size={15} />Secure link</span><span><Icons.Clock size={15} />Check it soon</span></div>
+      {message && <div className={`${styles.notice} ${styles.noticeSuccess}`} role="status"><Icons.Check size={17} />{message}</div>}
+      {error && <div className={`${styles.notice} ${styles.noticeError}`} role="alert"><Icons.AlertCircle size={17} />{error}</div>}
+      <GlowButton className={styles.secondaryButton} type="button" variant="secondary" loading={loading} loadingLabel="Sending a fresh link..." onClick={resend} disabled={!email} icon={<Icons.RotateCcw size={18} />}>Resend email</GlowButton>
+      <Link className={styles.textLink} href="/auth/login"><Icons.ArrowLeft size={16} />Back to sign in</Link>
     </div>
   );
 }

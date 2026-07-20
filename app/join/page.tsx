@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PageShell, FieldLabel, inputClass } from "@/components/page-shell";
+import { PageShell } from "@/components/page-shell";
 import { TinyPill } from "@/components/brand";
 import { Icons } from "@/components/ui/icons";
 import { useAuth } from "@/hooks/useAuth";
@@ -28,16 +29,26 @@ import {
   joinRoom,
   validateRoomCode,
 } from "@/lib/storage";
+import styles from "./join.module.css";
 
 type JoinState = "idle" | "joining" | "joined" | "error";
+type ErrorField = "code" | "nickname" | "room" | null;
+
+function displayRoomCode(code: string) {
+  return /^RR\d{3}$/.test(code) ? `RR-${code.slice(2)}` : code;
+}
 
 export default function JoinPage() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
+  const codeInputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const navigationTimerRef = useRef<number | null>(null);
   const [code, setCode] = useState("");
   const [nickname, setNickname] = useState("");
   const [avatarId, setAvatarId] = useState(AVATARS[0].id);
   const [error, setError] = useState("");
+  const [errorField, setErrorField] = useState<ErrorField>(null);
   const [state, setState] = useState<JoinState>("idle");
   const submitGate = useRef(createSubmissionGate()).current;
   const mounted = useRef(false);
@@ -57,46 +68,93 @@ export default function JoinPage() {
     };
   }, []);
 
+  useEffect(() => () => {
+    if (navigationTimerRef.current) window.clearTimeout(navigationTimerRef.current);
+  }, []);
+
   const codeValidation = useMemo(() => validateRoomCode(code), [code]);
   const cleanCode = codeValidation.code;
   const codeLooksValid = codeValidation.valid;
+  const selectedAvatar = AVATARS.find((avatar) => avatar.id === avatarId) ?? AVATARS[0];
+
+  function clearError() {
+    if (state === "error") setState("idle");
+    setError("");
+    setErrorField(null);
+  }
+
+  function setJoinError(message: string, field: ErrorField) {
+    setError(message);
+    setErrorField(field);
+    setState("error");
+    window.requestAnimationFrame(() => {
+      if (field === "nickname") nameInputRef.current?.focus();
+      if (field === "code" || field === "room") codeInputRef.current?.focus();
+    });
+  }
+
+  function validateCodeStep() {
+    clearError();
+    if (codeValidation.error === "empty") {
+      setJoinError("Enter the room code from your host.", "code");
+      return false;
+    }
+    if (codeValidation.error === "invalid-characters") {
+      setJoinError("Use only letters, numbers, spaces, or hyphens in the room code.", "code");
+      return false;
+    }
+    if (!codeValidation.valid) {
+      setJoinError("Use a six-character room code or the RR-482 demo format.", "code");
+      return false;
+    }
+    setCode(displayRoomCode(cleanCode));
+    window.requestAnimationFrame(() => nameInputRef.current?.focus());
+    return true;
+  }
+
+  async function pasteCode() {
+    clearError();
+    try {
+      if (!navigator.clipboard?.readText) throw new Error("Clipboard API unavailable");
+      const pasted = await navigator.clipboard.readText();
+      if (!pasted.trim()) {
+        setJoinError("Your clipboard is empty. Copy the room code, then try again.", "code");
+        return;
+      }
+      setCode(pasted.trim().toUpperCase());
+      window.requestAnimationFrame(() => codeInputRef.current?.focus());
+    } catch {
+      setJoinError("Clipboard access is unavailable. Paste the code into the field with Ctrl+V or Cmd+V.", "code");
+    }
+  }
+
+  function useDemoCode() {
+    ensureLandingDemoRoom();
+    setCode("RR-482");
+    clearError();
+    window.requestAnimationFrame(() => nameInputRef.current?.focus());
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setError("");
-    setState("idle");
+    clearError();
 
-    if (codeValidation.error === "empty") {
-      setError("Add the room code before entering the chaos.");
-      setState("error");
-      return;
-    }
-    if (codeValidation.error === "invalid-characters") {
-      setError("Use only letters, numbers, spaces, or hyphens in the room code.");
-      setState("error");
-      return;
-    }
-    if (!codeValidation.valid) {
-      setError("Use a six-character room code or RR-482 demo format.");
-      setState("error");
-      return;
-    }
+    if (!validateCodeStep()) return;
     if (!nickname.trim()) {
-      setError("Pick a name before entering the chaos.");
-      setState("error");
+      setJoinError("Pick a display name before entering the room.", "nickname");
       return;
     }
     if (nickname.trim().length < 2) {
-      setError("Give the room at least two characters to chant.");
-      setState("error");
+      setJoinError("Your display name needs at least two characters.", "nickname");
       return;
     }
+
     await submitGate.run(async () => {
       setState("joining");
+
       if (cleanCode === LANDING_DEMO_CODE) {
         if (!ensureLandingDemoRoom()) {
-          setError("The local demo room could not be opened in this browser.");
-          setState("error");
+          setJoinError("The local demo room could not be opened in this browser.", "room");
           return;
         }
         const result = joinRoom(cleanCode, {
@@ -105,30 +163,28 @@ export default function JoinPage() {
           avatarId,
         });
         if (result.error) {
-          setError(result.error);
-          setState("error");
+          setJoinError(result.error, "room");
           return;
         }
         setState("joined");
-        router.push(`/room/${cleanCode}`);
+        navigationTimerRef.current = window.setTimeout(() => router.push(`/room/${cleanCode}?demo=1`), 260);
         return;
       }
 
       const productionCode = normalizeProductionRoomCode(cleanCode);
       if (!PRODUCTION_ROOM_CODE_PATTERN.test(productionCode)) {
-        setError("That code is not a valid real multiplayer room code.");
-        setState("error");
+        setJoinError("That code is not a valid real multiplayer room code.", "code");
         return;
       }
       if (authLoading || !user || user.provider !== "supabase") {
-        setError("Sign in with your RoomRoast account to join a real multiplayer room.");
-        setState("error");
+        setJoinError("Sign in with your RoomRoast account to join a real multiplayer room.", "room");
         return;
       }
 
       const reconnectStorage = getBrowserReconnectStorage();
       const existingHint = readMultiplayerReconnectHint(productionCode, reconnectStorage);
       let clientSessionId = existingHint?.clientSessionId ?? createMultiplayerClientSessionId();
+
       if (existingHint) {
         const reconnect = await multiplayerRoomClient.reconnectPlayer({
           roomCode: productionCode,
@@ -136,8 +192,7 @@ export default function JoinPage() {
         });
         if (!mounted.current) return;
         if (!reconnect.ok) {
-          setError(multiplayerErrorMessage(reconnect.error));
-          setState("error");
+          setJoinError(multiplayerErrorMessage(reconnect.error), "room");
           return;
         }
         if (reconnect.data?.actor.playerId) {
@@ -146,7 +201,10 @@ export default function JoinPage() {
             clientSessionId: reconnect.data.actor.clientSessionId,
           }, reconnectStorage);
           setState("joined");
-          router.push(`/room/${reconnect.data.room.code}`);
+          navigationTimerRef.current = window.setTimeout(
+            () => router.push(`/room/${reconnect.data!.room.code}`),
+            260,
+          );
           return;
         }
         clearMultiplayerReconnectHint(productionCode, reconnectStorage);
@@ -156,24 +214,22 @@ export default function JoinPage() {
       const lookup = await multiplayerRoomClient.lookupRoom(productionCode);
       if (!mounted.current) return;
       if (!lookup.ok) {
-        setError(multiplayerErrorMessage(lookup.error));
-        setState("error");
+        setJoinError(multiplayerErrorMessage(lookup.error), "room");
         return;
       }
       if (!lookup.data) {
-        setError("Room not found. Check the code and try again.");
-        setState("error");
+        setJoinError("Room not found. Check the code and try again.", "room");
         return;
       }
       if (!lookup.data.joinable) {
-        setError(
+        setJoinError(
           lookup.data.joinStatus === "full"
             ? "That room is already full."
             : lookup.data.joinStatus === "started"
               ? "That room has already started."
               : "That room is closed.",
+          "room",
         );
-        setState("error");
         return;
       }
 
@@ -185,143 +241,179 @@ export default function JoinPage() {
       });
       if (!mounted.current) return;
       if (!joined.ok) {
-        setError(multiplayerErrorMessage(joined.error));
-        setState("error");
+        setJoinError(multiplayerErrorMessage(joined.error), "room");
         return;
       }
       if (!joined.data.actor.playerId) {
-        setError("The room joined, but your participant identity could not be verified.");
-        setState("error");
+        setJoinError("The room joined, but your participant identity could not be verified.", "room");
         return;
       }
+
       writeMultiplayerReconnectHint({
         roomCode: joined.data.room.code,
         clientSessionId: joined.data.actor.clientSessionId,
       }, reconnectStorage);
       setState("joined");
-      router.push(`/room/${joined.data.room.code}`);
+      navigationTimerRef.current = window.setTimeout(
+        () => router.push(`/room/${joined.data.room.code}`),
+        260,
+      );
     });
   }
 
+  const status = codeStatus(codeValidation.error, cleanCode, codeLooksValid);
+
   return (
     <PageShell>
-      <div className="mx-auto grid max-w-5xl gap-7 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
-        <section className="animate-slide-up">
-          <TinyPill color="mint">Player check-in</TinyPill>
-          <h1 className="display-font mt-5 text-5xl font-black leading-none sm:text-7xl">
-            ENTER THE <span className="text-teal-300">ROOM.</span>
-          </h1>
-          <p className="mt-4 max-w-xl text-base leading-relaxed text-white/60">
-            Bring a code, a display name, and just enough confidence to lock your answer.
-          </p>
+      <div className={styles.layout}>
+        <section className={styles.main} aria-label="Player check-in">
+          <header className={styles.hero}>
+            <TinyPill color="mint">Player check-in</TinyPill>
+            <h1>One code. <span>You’re in.</span></h1>
+            <p>Start with the invite code. We’ll ask for your player marker only when the destination is ready.</p>
+          </header>
 
-          <form onSubmit={submit} className="mt-8 rounded-[28px] border border-white/12 bg-[#0d101a] p-5 shadow-[0_22px_70px_rgba(0,0,0,.32)] sm:p-7" noValidate>
-            <div className="mb-6 rounded-[22px] border border-teal-300/18 bg-teal-300/8 p-4 text-sm leading-relaxed text-teal-50/76">
-              RR-482 is the local browser demo. Six-character room codes use signed-in backend multiplayer.
-            </div>
-
-            <label className="block">
-              <FieldLabel>Room code</FieldLabel>
-              <input
-                autoFocus
-                inputMode="text"
-                maxLength={12}
-                value={code}
-                onChange={(event) => setCode(event.target.value.toUpperCase())}
-                placeholder="RR-482 or ABC123"
-                aria-invalid={Boolean(error && !codeLooksValid)}
-                className={`${inputClass} mono-font text-center text-2xl font-black uppercase tracking-[.18em] sm:text-3xl`}
-              />
-              <span className="mt-2 block text-xs font-bold text-white/34">
-                Accepted formats: six characters or RR-482 style.
-              </span>
-            </label>
-
-            <label className="mt-6 block">
-              <FieldLabel>Display name</FieldLabel>
-              <input
-                maxLength={18}
-                value={nickname}
-                onChange={(event) => setNickname(event.target.value)}
-                placeholder="Nora, Theo, Mina..."
-                className={inputClass}
-              />
-            </label>
-
-            <fieldset className="mt-6">
-              <legend>
-                <FieldLabel>Choose your marker</FieldLabel>
-              </legend>
-              <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
-                {AVATARS.map((avatar) => (
-                  <button
-                    type="button"
-                    key={avatar.id}
-                    onClick={() => setAvatarId(avatar.id)}
-                    aria-pressed={avatarId === avatar.id}
-                    className={`focus-ring group relative aspect-square rounded-[18px] border text-2xl transition hover:-translate-y-1 ${
-                      avatarId === avatar.id
-                        ? "border-teal-200/70 bg-teal-300/14 shadow-[0_8px_24px_rgba(0,0,0,.25)]"
-                        : "border-white/10 bg-white/[.035]"
-                    }`}
-                    title={avatar.label}
-                  >
-                    <span>{avatar.emoji}</span>
-                    {avatarId === avatar.id && (
-                      <span className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-teal-300 text-[10px] text-black">
-                        <Icons.Check size={12} />
-                      </span>
-                    )}
-                  </button>
-                ))}
+          <form onSubmit={submit} className={styles.joinCard} noValidate>
+            <section className={styles.codeStep} aria-labelledby="join-code-title">
+              <div className={styles.stepHeader}>
+                <span className={styles.stepNumber}>01</span>
+                <div><h2 id="join-code-title">Enter room code</h2><p>Spaces and hyphens are normalized safely.</p></div>
               </div>
-            </fieldset>
+
+              <label htmlFor="room-code" className={styles.label}>Room code</label>
+              <div className={styles.codeField}>
+                <Icons.Key size={21} aria-hidden="true" />
+                <input
+                  ref={codeInputRef}
+                  id="room-code"
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  inputMode="text"
+                  maxLength={12}
+                  value={code}
+                  onChange={(event) => { setCode(event.target.value.toUpperCase()); clearError(); }}
+                  onBlur={() => { if (codeLooksValid) setCode(displayRoomCode(cleanCode)); }}
+                  onPaste={() => clearError()}
+                  placeholder="RR-482 or ABC123"
+                  aria-invalid={errorField === "code" || errorField === "room"}
+                  aria-describedby="room-code-help room-code-status"
+                />
+                <button type="button" onClick={pasteCode} className={styles.pasteButton} aria-label="Paste room code from clipboard">
+                  <Icons.Copy size={17} /> <span>Paste</span>
+                </button>
+              </div>
+              <p id="room-code-help" className={styles.fieldHelp}>Accepted: six letters or numbers, plus the RR-482 demo format.</p>
+              <div id="room-code-status" className={`${styles.codeStatus} ${codeLooksValid ? styles.statusReady : ""}`} role="status">
+                {codeLooksValid ? <Icons.BadgeCheck size={17} /> : status.kind === "error" ? <Icons.AlertCircle size={17} /> : <Icons.Clock size={17} />}
+                <span>{status.message}</span>
+              </div>
+
+              {!codeLooksValid && (
+                <button type="button" onClick={validateCodeStep} className={styles.codeContinue}>
+                  Continue with code <Icons.ArrowRight size={17} />
+                </button>
+              )}
+            </section>
+
+            {codeLooksValid && (
+              <section className={styles.identityStep} aria-labelledby="join-identity-title">
+                <div className={styles.divider}><span>Code ready</span></div>
+                <div className={styles.stepHeader}>
+                  <span className={styles.stepNumber}>02</span>
+                  <div><h2 id="join-identity-title">Choose your player marker</h2><p>This name and avatar appear on the live scoreboard.</p></div>
+                </div>
+
+                <label htmlFor="display-name" className={styles.label}>Display name</label>
+                <div className={styles.nameField}>
+                  <Icons.User size={20} aria-hidden="true" />
+                  <input
+                    ref={nameInputRef}
+                    id="display-name"
+                    maxLength={18}
+                    autoComplete="nickname"
+                    value={nickname}
+                    onChange={(event) => { setNickname(event.target.value); clearError(); }}
+                    placeholder="Nora, Theo, Mina…"
+                    aria-invalid={errorField === "nickname"}
+                    aria-describedby="display-name-help"
+                  />
+                </div>
+                <p id="display-name-help" className={styles.fieldHelp}>2–18 characters. Use the name your friends know.</p>
+
+                <fieldset className={styles.avatarFieldset}>
+                  <legend>Avatar marker</legend>
+                  <div className={styles.avatarGrid}>
+                    {AVATARS.map((avatar) => {
+                      const active = avatarId === avatar.id;
+                      return (
+                        <button
+                          type="button"
+                          key={avatar.id}
+                          onClick={() => setAvatarId(avatar.id)}
+                          aria-pressed={active}
+                          aria-label={`${avatar.label}${active ? ", selected" : ""}`}
+                          className={active ? styles.avatarActive : ""}
+                        >
+                          <span aria-hidden="true">{avatar.emoji}</span>
+                          <small>{avatar.label}</small>
+                          {active && <i aria-hidden="true"><Icons.Check size={12} /></i>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              </section>
+            )}
 
             {error && (
-              <div role="alert" className="animate-shake mt-5 rounded-[18px] border border-red-300/28 bg-red-400/10 p-4 text-sm font-semibold text-red-100">
-                {error}
+              <div role="alert" className={styles.errorPanel}>
+                <Icons.AlertCircle size={21} aria-hidden="true" />
+                <div><strong>We couldn’t join that room.</strong><p>{error}</p></div>
+                <div className={styles.recoveryActions}>
+                  <button type="button" onClick={useDemoCode}><Icons.Play size={15} /> Use demo RR-482</button>
+                  <Link href="/host"><Icons.Monitor size={15} /> Host instead</Link>
+                </div>
               </div>
             )}
 
-            {state === "joined" && (
-              <div role="status" className="mt-5 rounded-[18px] border border-teal-300/28 bg-teal-300/10 p-4 text-sm font-black text-teal-100">
-                Joined. Sending you to the room...
+            {codeLooksValid && (
+              <div className={styles.submitArea}>
+                <div className={styles.readySummary}>
+                  <span className={styles.avatarPreview} aria-hidden="true">{selectedAvatar.emoji}</span>
+                  <span><small>Joining as</small><strong>{nickname.trim() || "Add your name"}</strong></span>
+                </div>
+                <button type="submit" disabled={state === "joining" || state === "joined"} className={styles.joinButton}>
+                  {state === "joining" ? <><Icons.Loader className={styles.spinner} size={19} /> Joining room</> : state === "joined" ? <><Icons.Check size={19} /> Joined</> : <>Join the room <Icons.ArrowRight size={19} /></>}
+                </button>
+                <p className={styles.demoDisclosure}>RR-482 is a same-browser demo with labelled bots. Production codes use the signed-in secure lobby.</p>
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={state === "joining" || state === "joined"}
-              className="glow-button focus-ring mt-7 flex min-h-16 w-full items-center justify-center gap-3 rounded-[18px] bg-gradient-to-r from-teal-300 to-cyan-300 text-lg font-black text-[#041512] shadow-[0_14px_34px_rgba(45,212,191,.14)] disabled:cursor-wait disabled:opacity-55"
-            >
-              {state === "joining" ? "Joining..." : state === "joined" ? "Joined" : "Join the room"}
-              <Icons.ArrowRight size={19} />
-            </button>
+            {state === "joined" && <div role="status" className={styles.joinedStatus}><Icons.BadgeCheck size={18} /> Joined. Opening the room…</div>}
           </form>
         </section>
 
-        <aside className="rounded-[28px] border border-white/12 bg-[#11131d] p-5 shadow-[0_22px_70px_rgba(0,0,0,.28)]">
-          <p className="text-xs font-black uppercase tracking-[.18em] text-teal-200">Live room checklist</p>
-          <div className="mt-5 space-y-3">
-            {[
-              ["Room code", cleanCode || "Waiting"],
-              ["Display name", nickname.trim() || "Needed"],
-              ["Avatar", AVATARS.find((avatar) => avatar.id === avatarId)?.label ?? "Selected"],
-            ].map(([label, value]) => (
-              <div key={label} className="flex items-center justify-between gap-4 rounded-[16px] border border-white/8 bg-white/[.035] px-4 py-3">
-                <span className="text-xs font-black uppercase tracking-[.14em] text-white/35">{label}</span>
-                <strong className="text-right text-sm text-white">{value}</strong>
-              </div>
-            ))}
-          </div>
-          <div className="mt-6 rounded-[22px] border border-orange-300/18 bg-orange-400/8 p-4">
-            <strong className="block text-sm text-orange-100">Answer locked means locked.</strong>
-            <p className="mt-2 text-sm leading-relaxed text-white/52">
-              Once the timer starts, pick fast. Streaks pay out, but wild guesses can still become legendary.
-            </p>
+        <aside className={styles.sideCard} aria-labelledby="join-side-title">
+          <div className={styles.sideIcon}><Icons.Users size={22} /></div>
+          <span>Need a different route?</span>
+          <h2 id="join-side-title">Start your own room.</h2>
+          <p>No invite code? Pick a quiz, tune the rules, and share a new lobby with the group.</p>
+          <Link href="/host" className={styles.hostLink}>Host a game instead <Icons.ArrowRight size={17} /></Link>
+          <div className={styles.sideChecklist}>
+            <div><Icons.Check size={16} /><span><strong>Code first</strong><small>Demo or signed-in live room</small></span></div>
+            <div><Icons.Shield size={16} /><span><strong>Roast Guard</strong><small>Host-controlled safety</small></span></div>
+            <div><Icons.Wifi size={16} /><span><strong>Live lobby</strong><small>Server-backed production sync</small></span></div>
           </div>
         </aside>
       </div>
     </PageShell>
   );
+}
+
+function codeStatus(error: "empty" | "invalid-characters" | "invalid-length" | null, cleanCode: string, valid: boolean) {
+  if (valid) return { kind: "ready", message: `Code ready: ${displayRoomCode(cleanCode)}` };
+  if (error === "invalid-characters") return { kind: "error", message: "Unsupported character detected. Use letters, numbers, spaces, or hyphens." };
+  if (error === "invalid-length") return { kind: "progress", message: `${Math.min(cleanCode.length, 6)} of 6 characters entered.` };
+  return { kind: "progress", message: "Waiting for a room code." };
 }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { friendlyAuthError, getAuthRedirectUrl } from "@/lib/auth";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { Icons } from "@/components/ui/icons";
+import styles from "./auth.module.css";
 
 function GoogleMark() {
   return (
@@ -39,13 +40,12 @@ export function GoogleButton({ next = "/dashboard" }: { next?: string }) {
 
   return (
     <>
-      <button className="google-button" type="button" onClick={handleGoogle} disabled={loading || !isSupabaseConfigured}>
-        {loading ? <Icons.Loader className="auth-spinner" size={19} /> : <GoogleMark />}
+      <button className={styles.googleButton} type="button" onClick={handleGoogle} disabled={loading || !isSupabaseConfigured} aria-busy={loading}>
+        {loading ? <Icons.Loader className={styles.spinner} size={19} /> : <GoogleMark />}
         <span>{loading ? "Opening Google..." : "Continue with Google"}</span>
-        <i aria-hidden="true" />
       </button>
       {error && (
-        <p className="auth-inline-error" role="alert">
+        <p className={styles.inlineError} role="alert">
           <Icons.AlertCircle size={16} />
           {error}
         </p>

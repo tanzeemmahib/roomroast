@@ -2,11 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PageShell, FieldLabel } from "@/components/page-shell";
+import { PageShell } from "@/components/page-shell";
 import { ThemeSelector } from "@/components/theme-selector";
 import { useTheme } from "@/components/theme-provider";
 import { TinyPill } from "@/components/brand";
-import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Icons } from "@/components/ui/icons";
 import { useAuth } from "@/hooks/useAuth";
 import { multiplayerRoomClient } from "@/lib/multiplayer/browser-room-client";
@@ -19,50 +18,40 @@ import { createSubmissionGate } from "@/lib/multiplayer/submission-gate";
 import { DEMO_QUIZZES, MODE_INFO } from "@/lib/quiz-data";
 import { botOptionLabel, createDemoRoom, getQuizzes } from "@/lib/storage";
 import type { BotOption, GameMode, Quiz, RoastIntensity, RoomSettings } from "@/lib/types";
+import styles from "./host.module.css";
 
 const timeOptions = [10, 15, 20, 30];
 const playerOptions = [4, 8, 12, 20];
 const botOptions: BotOption[] = [0, 1, 2, 3, "auto"];
 const intensityOptions: Array<{ value: RoastIntensity; label: string; detail: string }> = [
-  { value: "mild", label: "Mild", detail: "Soft jokes, quick smiles." },
+  { value: "mild", label: "Mild", detail: "Soft jokes and quick smiles." },
   { value: "medium", label: "Medium", detail: "A little heat, still friendly." },
-  { value: "spicy", label: "Spicy", detail: "Sharper lines, Roast Guard on." },
+  { value: "spicy", label: "Spicy", detail: "Sharper lines with Roast Guard nearby." },
 ];
 
-function ModeCard({
-  mode,
-  active,
-  onSelect,
-}: {
-  mode: GameMode;
-  active: boolean;
-  onSelect: () => void;
-}) {
-  const info = MODE_INFO[mode];
-  const isWild = mode === "wild";
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={`focus-ring hud-cut-corner flex min-h-32 flex-col justify-between border p-4 text-left transition duration-250 ${isWild ? "wild-mode-picker" : ""} ${
-        active
-          ? "border-orange-300/70 bg-orange-400/12 shadow-[0_16px_34px_rgba(255,107,53,.12)]"
-          : "border-white/10 bg-[#11131d] hover:-translate-y-1 hover:border-white/22 hover:bg-[#171924]"
-      }`}
-      aria-pressed={active}
-    >
-      <span className="flex items-start justify-between gap-3">
-        <span className="grid h-11 w-11 place-items-center rounded-[14px] border border-white/10 bg-black/24 text-xs font-black text-orange-200">
-          {isWild ? <Icons.Jester size={20} /> : info.icon}
-        </span>
-        {active && <Icons.Check className="text-orange-200" size={18} />}
-      </span>
-      <span>
-        <strong className="block text-base text-white">{info.label}</strong>
-        <small className="mt-2 block text-sm leading-relaxed text-white/52">{info.description}</small>
-      </span>
-    </button>
-  );
+const stages = [
+  { label: "Quiz", detail: "Pick the questions" },
+  { label: "Mode", detail: "Set the game energy" },
+  { label: "Room", detail: "Tune pace and look" },
+  { label: "Launch", detail: "Safety, bots, go live" },
+] as const;
+
+function StageIcon({ index }: { index: number }) {
+  if (index === 0) return <Icons.Library size={18} />;
+  if (index === 1) return <Icons.Gamepad size={18} />;
+  if (index === 2) return <Icons.Sliders size={18} />;
+  return <Icons.Play size={18} />;
+}
+
+function ModeIcon({ mode }: { mode: GameMode }) {
+  if (mode === "wild") return <Icons.Jester size={22} />;
+  if (mode === "speed") return <Icons.Zap size={22} />;
+  if (mode === "teams") return <Icons.Users size={22} />;
+  if (mode === "survival" || mode === "guard") return <Icons.Shield size={22} />;
+  if (mode === "chaos") return <Icons.Wand size={22} />;
+  if (mode === "comeback") return <Icons.RotateCcw size={22} />;
+  if (mode === "friendly") return <Icons.Sparkles size={22} />;
+  return <Icons.Gamepad size={22} />;
 }
 
 export default function HostPage() {
@@ -81,6 +70,7 @@ export default function HostPage() {
   const [botOption, setBotOption] = useState<BotOption>("auto");
   const [launching, setLaunching] = useState<"room" | "demo" | null>(null);
   const [launchError, setLaunchError] = useState("");
+  const [activeStage, setActiveStage] = useState(0);
   const launchGate = useRef(createSubmissionGate()).current;
   const mounted = useRef(false);
   const requestId = useRef<string | null>(null);
@@ -144,7 +134,7 @@ export default function HostPage() {
       clientSessionId.current ??= crypto.randomUUID();
       const result = await multiplayerRoomClient.createRoom(buildCreateRoomRpcInput({
         quiz: selected,
-        settings,
+        settings: { ...settings, botOption: 0 },
         requestId: requestId.current,
         clientSessionId: clientSessionId.current,
       }));
@@ -169,264 +159,366 @@ export default function HostPage() {
     });
   }
 
+  function goToStage(stage: number) {
+    setActiveStage(Math.max(0, Math.min(stages.length - 1, stage)));
+    window.requestAnimationFrame(() => {
+      document.getElementById("host-stage-panel")?.focus({ preventScroll: true });
+    });
+  }
+
   return (
     <PageShell wide>
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_390px] lg:items-start">
-        <section className="animate-slide-up">
+      <header className={styles.hero}>
+        <div>
           <TinyPill color="orange">Host control</TinyPill>
-          <h1 className="display-font mt-5 text-5xl font-black leading-none sm:text-7xl">
-            TUNE THE <span className="text-orange-300">CHAOS.</span>
-          </h1>
-          <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/60">
-            Pick a quiz, choose the room energy, then launch a lobby your friends can join with one code.
+          <h1 className={styles.title}>Build the room. <span>Bring the heat.</span></h1>
+          <p className={styles.intro}>
+            Four quick calls between you and a live lobby. Every choice stays visible before launch.
           </p>
+        </div>
+        <div className={styles.progressCard} aria-live="polite">
+          <span>Room setup</span>
+          <strong>Step {activeStage + 1} of {stages.length}</strong>
+          <progress value={activeStage + 1} max={stages.length} aria-label={`Setup step ${activeStage + 1} of ${stages.length}`} />
+        </div>
+      </header>
 
-          <div className="mt-8 space-y-6 rounded-[28px] border border-white/12 bg-[#0d101a] p-4 shadow-[0_22px_70px_rgba(0,0,0,.32)] sm:p-6">
-            <section aria-labelledby="host-step-quiz">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <FieldLabel>1. Choose quiz set</FieldLabel>
-                <span className="text-xs font-bold text-white/34">{quizzes.length} packs ready</span>
-              </div>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {quizzes.map((quiz) => (
+      <div className={styles.workspace}>
+        <section className={styles.builder} aria-label="Room setup workspace">
+          <nav className={styles.stageNav} aria-label="Room setup steps">
+            <ol>
+              {stages.map((stage, index) => (
+                <li key={stage.label}>
                   <button
-                    key={quiz.id}
                     type="button"
-                    onClick={() => setQuizId(quiz.id)}
-                    aria-pressed={selected?.id === quiz.id}
-                    className={`focus-ring min-h-36 rounded-[22px] border p-4 text-left transition duration-250 ${
-                      selected?.id === quiz.id
-                        ? "border-orange-300/70 bg-orange-400/12"
-                        : "border-white/10 bg-[#11131d] hover:-translate-y-1 hover:border-white/22"
-                    }`}
+                    onClick={() => goToStage(index)}
+                    className={index === activeStage ? styles.stageActive : ""}
+                    aria-current={index === activeStage ? "step" : undefined}
+                    aria-controls="host-stage-panel"
                   >
-                    <span className="flex items-start justify-between gap-3">
-                      <span
-                        className="grid h-12 w-12 place-items-center rounded-[16px] text-sm font-black"
-                        style={{ background: `${quiz.accent}24`, color: quiz.accent }}
-                      >
-                        {quiz.emoji}
-                      </span>
-                      <span className="rounded-full border border-white/10 bg-black/20 px-2.5 py-1 text-[11px] font-bold text-white/44">
-                        {quiz.questions.length} Qs
-                      </span>
+                    <span className={styles.stageIcon} aria-hidden="true">
+                      {index < activeStage ? <Icons.Check size={18} /> : <StageIcon index={index} />}
                     </span>
-                    <strong className="mt-4 block text-base leading-tight text-white">{quiz.title}</strong>
-                    <small className="mt-2 block text-sm leading-relaxed text-white/46">{quiz.category}</small>
+                    <span><strong>{stage.label}</strong><small>{stage.detail}</small></span>
                   </button>
-                ))}
-              </div>
-            </section>
+                </li>
+              ))}
+            </ol>
+          </nav>
 
-            <section aria-labelledby="host-step-mode">
-              <FieldLabel>2. Pick game mode</FieldLabel>
-              <div className="grid gap-3 md:grid-cols-2">
-                {(Object.keys(MODE_INFO) as GameMode[]).map((key) => (
-                  <ModeCard key={key} mode={key} active={mode === key} onSelect={() => setMode(key)} />
-                ))}
-              </div>
-            </section>
-
-            <section aria-labelledby="host-step-rules">
-              <FieldLabel>3. Choose the room look</FieldLabel>
-              <ThemeSelector value={theme} onChange={setTheme} />
-            </section>
-
-            <section aria-labelledby="host-step-rules">
-              <FieldLabel>4. Tune rules</FieldLabel>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-[22px] border border-white/10 bg-black/18 p-4">
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="font-black text-white">Time per question</span>
-                    <strong className="mono-font text-orange-200">
-                      <AnimatedNumber value={time} suffix="s" duration={220} />
-                    </strong>
-                  </div>
-                  <div className="grid grid-cols-4 gap-2">
-                    {timeOptions.map((value) => (
+          <section
+            id="host-stage-panel"
+            className={styles.stagePanel}
+            aria-labelledby={`host-stage-${activeStage}-title`}
+            tabIndex={-1}
+          >
+            {activeStage === 0 && (
+              <>
+                <StageHeading
+                  id="host-stage-0-title"
+                  eyebrow="01 · Question pack"
+                  title="What are we playing?"
+                  detail="Choose the quiz that will power every round. You can still review it in the summary."
+                />
+                <div className={styles.quizGrid} role="radiogroup" aria-label="Quiz pack">
+                  {quizzes.map((quiz) => {
+                    const isSelected = selected?.id === quiz.id;
+                    return (
                       <button
+                        key={quiz.id}
                         type="button"
-                        key={value}
-                        onClick={() => setTime(value)}
-                        className={`focus-ring min-h-11 rounded-[14px] text-sm font-black transition ${
-                          time === value ? "bg-orange-300 text-black" : "border border-white/10 bg-white/5 text-white/54 hover:text-white"
-                        }`}
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => setQuizId(quiz.id)}
+                        className={`${styles.quizCard} ${isSelected ? styles.choiceActive : ""}`}
                       >
-                        {value}s
+                        <span className={styles.cardTop}>
+                          <span className={styles.quizMark} style={{ background: `${quiz.accent}22`, color: quiz.accent }} aria-hidden="true">
+                            {quiz.emoji}
+                          </span>
+                          <span className={styles.count}>{quiz.questions.length} questions</span>
+                        </span>
+                        <strong>{quiz.title}</strong>
+                        <small>{quiz.category}</small>
+                        <span className={styles.selectionState}>
+                          {isSelected ? <><Icons.Check size={15} /> Selected</> : "Choose pack"}
+                        </span>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
+              </>
+            )}
 
-                <div className="rounded-[22px] border border-white/10 bg-black/18 p-4">
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="font-black text-white">Max players</span>
-                    <strong className="mono-font text-teal-200">
-                      <AnimatedNumber value={maxPlayers} duration={220} />
-                    </strong>
-                  </div>
-                  <div className="grid grid-cols-4 gap-2">
-                    {playerOptions.map((value) => (
+            {activeStage === 1 && (
+              <>
+                <StageHeading
+                  id="host-stage-1-title"
+                  eyebrow="02 · Game energy"
+                  title="How should the room play?"
+                  detail="Modes change the scoring rhythm, not the room code or player identities."
+                />
+                <div className={styles.modeGrid} role="radiogroup" aria-label="Game mode">
+                  {(Object.keys(MODE_INFO) as GameMode[]).map((key) => {
+                    const info = MODE_INFO[key];
+                    const isSelected = mode === key;
+                    return (
                       <button
+                        key={key}
                         type="button"
-                        key={value}
-                        onClick={() => setMaxPlayers(value)}
-                        className={`focus-ring min-h-11 rounded-[14px] text-sm font-black transition ${
-                          maxPlayers === value ? "bg-teal-300 text-black" : "border border-white/10 bg-white/5 text-white/54 hover:text-white"
-                        }`}
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => setMode(key)}
+                        className={`${styles.modeCard} ${isSelected ? styles.choiceActive : ""}`}
                       >
-                        {value}
+                        <span className={styles.modeIcon} aria-hidden="true"><ModeIcon mode={key} /></span>
+                        <span className={styles.modeCopy}>
+                          <strong>{info.label}</strong>
+                          <small>{info.description}</small>
+                        </span>
+                        <span className={styles.selectionState}>
+                          {isSelected ? <><Icons.Check size={15} /> Selected</> : "Choose mode"}
+                        </span>
                       </button>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
+              </>
+            )}
 
-                <fieldset className="rounded-[22px] border border-white/10 bg-black/18 p-4 md:col-span-2">
-                  <legend className="sr-only">Roast intensity</legend>
-                  <div className="grid gap-2 md:grid-cols-3">
+            {activeStage === 2 && (
+              <>
+                <StageHeading
+                  id="host-stage-2-title"
+                  eyebrow="03 · Room setup"
+                  title="Set the stage and pace."
+                  detail="Choose the room atmosphere, answer window, and maximum audience."
+                />
+                <div className={styles.controlSection}>
+                  <h3>Room theme</h3>
+                  <ThemeSelector value={theme} onChange={setTheme} label="Room theme" />
+                </div>
+                <div className={styles.controlGrid}>
+                  <SegmentedControl
+                    title="Time per question"
+                    detail={`${time} seconds to lock an answer`}
+                    icon={<Icons.Clock size={19} />}
+                    options={timeOptions}
+                    value={time}
+                    renderLabel={(value) => `${value}s`}
+                    onChange={setTime}
+                  />
+                  <SegmentedControl
+                    title="Room capacity"
+                    detail={`Up to ${maxPlayers} players`}
+                    icon={<Icons.Users size={19} />}
+                    options={playerOptions}
+                    value={maxPlayers}
+                    renderLabel={(value) => String(value)}
+                    onChange={setMaxPlayers}
+                  />
+                </div>
+              </>
+            )}
+
+            {activeStage === 3 && (
+              <>
+                <StageHeading
+                  id="host-stage-3-title"
+                  eyebrow="04 · Final checks"
+                  title="Set the guardrails. Then go live."
+                  detail="Roast Guard starts on. Demo room adds simulated players for a quick product tour."
+                />
+
+                <fieldset className={styles.controlSection}>
+                  <legend>Roast intensity</legend>
+                  <div className={styles.intensityGrid}>
                     {intensityOptions.map((option) => (
                       <button
                         type="button"
                         key={option.value}
                         onClick={() => setIntensity(option.value)}
                         aria-pressed={intensity === option.value}
-                        className={`focus-ring rounded-[18px] border p-3 text-left transition ${
-                          intensity === option.value
-                            ? "border-orange-300/60 bg-orange-400/12"
-                            : "border-white/10 bg-white/[.03] hover:border-white/20"
-                        }`}
+                        className={intensity === option.value ? styles.choiceActive : ""}
                       >
-                        <strong className="block text-sm text-white">{option.label}</strong>
-                        <small className="mt-1 block text-xs leading-relaxed text-white/45">{option.detail}</small>
+                        <strong>{option.label}</strong>
+                        <small>{option.detail}</small>
+                        <span>{intensity === option.value ? "Selected" : "Choose"}</span>
                       </button>
                     ))}
                   </div>
                 </fieldset>
 
-                <RuleToggle
-                  label="Roast Guard"
-                  detail="Default on. Keeps jokes school-safe."
-                  checked={roastGuard}
-                  onChange={setRoastGuard}
-                />
-                <RuleToggle
-                  label="Allow late join"
-                  detail="Lets friends enter while the room is moving."
-                  checked={allowLateJoin}
-                  onChange={setAllowLateJoin}
-                />
-                <div className="rounded-[22px] border border-white/10 bg-black/18 p-4 md:col-span-2">
-                  <FieldLabel>Show correct answer</FieldLabel>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                <div className={styles.toggleGrid}>
+                  <RuleToggle
+                    label="Roast Guard"
+                    detail="Keeps jokes school-safe. Recommended."
+                    checked={roastGuard}
+                    onChange={setRoastGuard}
+                    icon={<Icons.Shield size={20} />}
+                  />
+                  <RuleToggle
+                    label="Allow late join"
+                    detail="Friends can enter after the game starts."
+                    checked={allowLateJoin}
+                    onChange={setAllowLateJoin}
+                    icon={<Icons.Users size={20} />}
+                  />
+                </div>
+
+                <fieldset className={styles.controlSection}>
+                  <legend>Reveal the correct answer</legend>
+                  <div className={styles.revealOptions}>
                     {[
-                      { value: "after-all", label: "After everyone answers" },
-                      { value: "immediate", label: "Immediately on reveal" },
+                      { value: "after-all", label: "After everyone answers", detail: "Keeps the whole room guessing together." },
+                      { value: "immediate", label: "Immediately on reveal", detail: "Moves quickly once the host reveals." },
                     ].map((option) => (
                       <button
                         type="button"
                         key={option.value}
                         onClick={() => setShowCorrectAnswer(option.value as "immediate" | "after-all")}
-                        className={`focus-ring min-h-12 rounded-[15px] border px-4 text-sm font-black transition ${
-                          showCorrectAnswer === option.value
-                            ? "border-violet-300/60 bg-violet-400/12 text-white"
-                            : "border-white/10 bg-white/5 text-white/54 hover:text-white"
-                        }`}
+                        aria-pressed={showCorrectAnswer === option.value}
+                        className={showCorrectAnswer === option.value ? styles.choiceActive : ""}
                       >
-                        {option.label}
+                        <strong>{option.label}</strong><small>{option.detail}</small>
                       </button>
                     ))}
                   </div>
-                </div>
-              </div>
-            </section>
+                </fieldset>
 
-            <section aria-labelledby="host-step-bots">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <FieldLabel>5. Add Roast Bots</FieldLabel>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-300/20 bg-teal-300/8 px-3 py-1 text-xs font-black text-teal-200">
-                  <Icons.Bot size={14} /> Auto-ready
-                </span>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-                {botOptions.map((option) => (
-                  <button
-                    type="button"
-                    key={option}
-                    onClick={() => setBotOption(option)}
-                    aria-pressed={botOption === option}
-                    className={`focus-ring min-h-24 rounded-[20px] border p-4 text-left transition ${
-                      botOption === option
-                        ? "border-teal-200/60 bg-teal-300/12 shadow-[0_16px_34px_rgba(53,215,220,.1)]"
-                        : "border-white/10 bg-black/18 hover:-translate-y-1 hover:border-white/22 hover:bg-white/[.045]"
-                    }`}
-                  >
-                    <span className="flex items-center justify-between gap-3">
-                      <span className="grid h-10 w-10 place-items-center rounded-[13px] border border-white/10 bg-black/24 text-teal-100">
-                        <Icons.Bot size={18} />
-                      </span>
-                      {botOption === option && <Icons.Check className="text-teal-200" size={17} />}
-                    </span>
-                    <strong className="mt-3 block text-sm text-white">{botOptionLabel(option)}</strong>
-                    <small className="mt-1 block text-xs leading-relaxed text-white/42">
-                      {option === "auto" ? "Fill open seats from the bot pool." : option === 0 ? "Friends only." : "Seed the lobby with ready players."}
-                    </small>
-                  </button>
-                ))}
-              </div>
-            </section>
+                <fieldset className={styles.controlSection}>
+                  <legend>Demo players</legend>
+                  <p className={styles.fieldHelp}>Only the simulated demo uses these labelled bots. Live rooms always wait for real players.</p>
+                  <div className={styles.botGrid}>
+                    {botOptions.map((option) => (
+                      <button
+                        type="button"
+                        key={option}
+                        onClick={() => setBotOption(option)}
+                        aria-pressed={botOption === option}
+                        className={botOption === option ? styles.choiceActive : ""}
+                      >
+                        <Icons.Bot size={18} aria-hidden="true" />
+                        <strong>{botOptionLabel(option)}</strong>
+                        <span>{botOption === option ? "Selected" : option === "auto" ? "Fill open seats" : option === 0 ? "Friends only" : `${option} ready at launch`}</span>
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
 
-            <section aria-labelledby="host-step-create">
-              <FieldLabel>6. Create room</FieldLabel>
-              <div className="grid gap-3 md:grid-cols-[1fr_auto]">
-                <button
-                  type="button"
-                  onClick={() => launch("room")}
-                  disabled={Boolean(launching) || !settings || authLoading}
-                  className="glow-button focus-ring flex min-h-16 items-center justify-center gap-3 rounded-[18px] bg-gradient-to-r from-orange-500 to-yellow-300 px-5 text-lg font-black text-[#1b0d08] shadow-[0_14px_34px_rgba(255,107,53,.18)] disabled:cursor-wait disabled:opacity-55"
-                >
-                  {launching === "room" ? "Creating lobby..." : `Create room with ${selected?.title ?? "quiz"}`}
-                  <Icons.ArrowRight size={19} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => launch("demo")}
-                  disabled={Boolean(launching) || !settings}
-                  className="focus-ring min-h-16 rounded-[18px] border border-teal-300/24 bg-teal-300/10 px-5 font-black text-teal-100 transition hover:border-teal-200/50 hover:bg-teal-300/14 disabled:cursor-wait disabled:opacity-55"
-                >
-                  {launching === "demo" ? "Loading demo..." : "Try demo room"}
-                </button>
-              </div>
-              {launchError && (
-                <div role="alert" className="mt-4 rounded-[18px] border border-red-300/28 bg-red-400/10 p-4 text-sm font-semibold text-red-100">
-                  {launchError}
+                <div className={styles.launchPanel}>
+                  <div>
+                    <span>Ready to host</span>
+                    <strong>{selected?.title ?? "Selected quiz"}</strong>
+                    <small>{MODE_INFO[mode].label} · {time}s · up to {maxPlayers}</small>
+                  </div>
+                  <div className={styles.launchActions}>
+                    <button type="button" onClick={() => launch("room")} disabled={Boolean(launching) || !settings || authLoading} className={styles.primaryLaunch}>
+                      {launching === "room" ? <><Icons.Loader className={styles.spinner} size={19} /> Creating lobby</> : <><Icons.Play size={19} /> Create live room</>}
+                    </button>
+                    <button type="button" onClick={() => launch("demo")} disabled={Boolean(launching) || !settings} className={styles.demoLaunch}>
+                      {launching === "demo" ? "Loading demo" : "Try with simulated players"}
+                    </button>
+                  </div>
                 </div>
+                {launchError && (
+                  <div role="alert" className={styles.launchError}>
+                    <Icons.AlertCircle size={18} />
+                    <span>{launchError}</span>
+                  </div>
+                )}
+              </>
+            )}
+
+            <footer className={styles.stageFooter}>
+              <button type="button" onClick={() => goToStage(activeStage - 1)} disabled={activeStage === 0} className={styles.backButton}>
+                <Icons.ArrowLeft size={17} /> Back
+              </button>
+              {activeStage < stages.length - 1 ? (
+                <button type="button" onClick={() => goToStage(activeStage + 1)} className={styles.continueButton}>
+                  Continue to {stages[activeStage + 1].label} <Icons.ArrowRight size={17} />
+                </button>
+              ) : (
+                <span className={styles.endNote}><Icons.Check size={16} /> All required settings ready</span>
               )}
-            </section>
-          </div>
+            </footer>
+          </section>
         </section>
 
-        <aside className="sticky top-6 rounded-[28px] border border-white/12 bg-[#11131d] p-5 shadow-[0_22px_70px_rgba(0,0,0,.28)]">
-          <p className="text-xs font-black uppercase tracking-[.18em] text-orange-200">Room briefing</p>
-          <h2 className="mt-4 text-2xl font-black text-white">{selected?.title ?? "Choose a quiz"}</h2>
-          <p className="mt-2 text-sm leading-relaxed text-white/52">{selected?.description ?? "Your room setup will appear here."}</p>
-          <dl className="mt-6 grid gap-3">
+        <aside className={styles.summary} aria-labelledby="room-summary-title">
+          <div className={styles.summaryHeader}>
+            <span>Live setup summary</span>
+            <Icons.Monitor size={20} aria-hidden="true" />
+          </div>
+          <h2 id="room-summary-title">{selected?.title ?? "Choose a quiz"}</h2>
+          <p>{selected?.description ?? "Your room setup will appear here."}</p>
+          <dl>
             <BriefingRow label="Mode" value={MODE_INFO[mode].label} />
-            <BriefingRow label="Theme" value={theme.replace("-", " ")} />
-            <BriefingRow label="Timer" value={`${time}s per question`} />
+            <BriefingRow label="Theme" value={theme.replaceAll("-", " ")} />
+            <BriefingRow label="Timer" value={`${time}s`} />
             <BriefingRow label="Capacity" value={`${maxPlayers} players`} />
-            <BriefingRow label="Roast Bots" value={botOptionLabel(botOption)} />
-            <BriefingRow label="Roast Guard" value={roastGuard ? "On" : "Off"} />
+            <BriefingRow label="Demo bots" value={botOptionLabel(botOption)} />
+            <BriefingRow label="Guard" value={roastGuard ? "On" : "Off"} />
             <BriefingRow label="Intensity" value={intensity} />
           </dl>
-          <div className="mt-6 rounded-[22px] border border-orange-300/18 bg-orange-400/8 p-4">
-            <strong className="block text-sm text-orange-100">Recruiter shortcut</strong>
-            <p className="mt-2 text-sm leading-relaxed text-white/52">
-              Try demo room seeds Nora, Theo, Mina, and You so the lobby and game can be clicked through in under two minutes.
-            </p>
+          <div className={styles.honestyNote}>
+            <Icons.Bot size={19} aria-hidden="true" />
+            <p><strong>Demo is clearly simulated.</strong> It seeds labelled bot players so you can test the full loop in this browser.</p>
           </div>
         </aside>
       </div>
     </PageShell>
+  );
+}
+
+function StageHeading({ id, eyebrow, title, detail }: { id: string; eyebrow: string; title: string; detail: string }) {
+  return (
+    <header className={styles.stageHeading}>
+      <span>{eyebrow}</span>
+      <h2 id={id}>{title}</h2>
+      <p>{detail}</p>
+    </header>
+  );
+}
+
+function SegmentedControl({
+  title,
+  detail,
+  icon,
+  options,
+  value,
+  renderLabel,
+  onChange,
+}: {
+  title: string;
+  detail: string;
+  icon: React.ReactNode;
+  options: number[];
+  value: number;
+  renderLabel: (value: number) => string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <fieldset className={styles.segmentedCard}>
+      <legend className="sr-only">{title}</legend>
+      <div className={styles.segmentedTitle}>
+        <span aria-hidden="true">{icon}</span>
+        <span><strong>{title}</strong><small>{detail}</small></span>
+      </div>
+      <div className={styles.segments}>
+        {options.map((option) => (
+          <button
+            type="button"
+            key={option}
+            onClick={() => onChange(option)}
+            aria-pressed={option === value}
+            className={option === value ? styles.segmentActive : ""}
+          >
+            {renderLabel(option)}
+          </button>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
@@ -435,41 +527,30 @@ function RuleToggle({
   detail,
   checked,
   onChange,
+  icon,
 }: {
   label: string;
   detail: string;
   checked: boolean;
   onChange: (value: boolean) => void;
+  icon: React.ReactNode;
 }) {
   return (
-    <label className="flex min-h-24 items-center justify-between gap-4 rounded-[22px] border border-white/10 bg-black/18 p-4">
-      <span>
-        <strong className="block text-white">{label}</strong>
-        <small className="mt-1 block text-sm leading-relaxed text-white/45">{detail}</small>
-      </span>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="peer sr-only"
-      />
-      <span
-        aria-hidden="true"
-        className={`relative h-8 w-14 rounded-full border transition ${
-          checked ? "border-teal-200/50 bg-teal-300/22" : "border-white/12 bg-white/8"
-        }`}
-      >
-        <span className={`absolute left-1 top-1 h-6 w-6 rounded-full transition ${checked ? "translate-x-6 bg-teal-200" : "bg-white/60"}`} />
-      </span>
+    <label className={styles.ruleToggle}>
+      <span className={styles.ruleIcon} aria-hidden="true">{icon}</span>
+      <span className={styles.ruleCopy}><strong>{label}</strong><small>{detail}</small></span>
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span className={styles.switch} aria-hidden="true"><i /></span>
+      <span className={styles.toggleState}>{checked ? "On" : "Off"}</span>
     </label>
   );
 }
 
 function BriefingRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-[16px] border border-white/8 bg-white/[.035] px-4 py-3">
-      <dt className="text-xs font-black uppercase tracking-[.14em] text-white/35">{label}</dt>
-      <dd className="text-right text-sm font-black capitalize text-white">{value}</dd>
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }
