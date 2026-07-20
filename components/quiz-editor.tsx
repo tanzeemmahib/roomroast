@@ -7,6 +7,7 @@ import { PageShell } from "@/components/page-shell";
 import { MascotReaction } from "@/components/reactions/mascot-reaction";
 import { Icons } from "@/components/ui/icons";
 import type { AIQuizGenerationResponse, AIQuizTone } from "@/lib/ai-quiz/contracts";
+import { supabase } from "@/lib/supabase";
 import { getQuiz, makeId, saveQuiz } from "@/lib/storage";
 import type { Difficulty, Quiz, QuizQuestion } from "@/lib/types";
 import styles from "./quiz-editor.module.css";
@@ -14,6 +15,7 @@ import styles from "./quiz-editor.module.css";
 const tones: AIQuizTone[] = ["Chill", "Spicy", "Menace", "Teacher Mode"];
 
 const generationErrorMessages: Partial<Record<Extract<AIQuizGenerationResponse, { ok: false }>["error"]["code"], string>> = {
+  AI_QUIZ_UNAUTHORIZED: "Your session expired. Sign in before trying again.",
   AI_QUIZ_RATE_LIMITED: "Too many drafts were requested. Give it a moment, then try again.",
   AI_QUIZ_TIMEOUT: "That draft took too long. Try again with a clearer topic.",
   AI_QUIZ_CONFIGURATION: "AI quiz generation is not configured yet.",
@@ -106,9 +108,21 @@ export function QuizEditor({ quizId, mode = "manual" }: { quizId?: string; mode?
     const controller = new AbortController();
     generationController.current = controller;
     try {
+      const { data: authData, error: authError } = supabase
+        ? await supabase.auth.getSession()
+        : { data: { session: null }, error: new Error("Supabase is unavailable") };
+      if (generationController.current !== controller) return;
+      const accessToken = authData.session?.access_token;
+      if (authError || !accessToken) {
+        setError("Sign in to generate questions with AI.");
+        return;
+      }
       const response = await fetch("/api/quiz-generator", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
         cache: "no-store",
         signal: controller.signal,
         body: JSON.stringify({ topic, difficulty: generatorDifficulty, questionCount, tone }),

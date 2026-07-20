@@ -9,7 +9,8 @@ import type {
 } from "../lib/ai-quiz/contracts";
 import { validateGeneratedQuiz } from "../lib/ai-quiz/content-validation";
 import { generateValidatedQuizDraft } from "../lib/ai-quiz/generation-service";
-import { handleAIQuizGenerationRequest } from "../lib/ai-quiz/http-handler";
+import { handleAuthenticatedAIQuizGenerationRequest } from "../lib/ai-quiz/authenticated-handler";
+import { handleAIQuizGenerationRequest as handleGenerationWithContext } from "../lib/ai-quiz/http-handler";
 import {
   createOpenAIQuizProvider,
   QuizProviderError,
@@ -17,7 +18,12 @@ import {
   type OpenAIResponseCreateBody,
   type QuizGenerationProvider,
 } from "../lib/ai-quiz/openai-provider";
-import { InMemoryQuizGenerationRateLimiter, rateLimitKeyForRequest } from "../lib/ai-quiz/rate-limit";
+import {
+  InMemoryQuizGenerationRateLimiter,
+  rateLimitKeyForRequest,
+  rateLimitKeyForUser,
+} from "../lib/ai-quiz/rate-limit";
+import { authenticateAIQuizRequest } from "../lib/ai-quiz/request-auth";
 import { validateAIQuizGenerationRequest } from "../lib/ai-quiz/request-validation";
 
 const requestInput: AIQuizGenerationRequest = {
@@ -26,6 +32,15 @@ const requestInput: AIQuizGenerationRequest = {
   difficulty: "Medium",
   tone: "Spicy",
 };
+
+const requestContext = { authenticatedUserId: "9b8eaaef-c5ea-4809-bde0-e8008d341f5f" };
+
+function handleAIQuizGenerationRequest(
+  request: Request,
+  dependencies?: Parameters<typeof handleGenerationWithContext>[2],
+) {
+  return handleGenerationWithContext(request, requestContext, dependencies);
+}
 
 function validDraft(): AIQuizDraft {
   return {
@@ -65,6 +80,19 @@ function jsonRequest(body: unknown, signal?: AbortSignal) {
   });
 }
 
+const testAccessToken = "test-access-token-value-1234567890";
+
+function authenticatedJsonRequest(body: unknown, accessToken = testAccessToken) {
+  return new Request("http://localhost/api/quiz-generator", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 function streamedJsonRequest(bytes: Uint8Array) {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -94,6 +122,115 @@ function providerReturning(...drafts: unknown[]): QuizGenerationProvider & { cal
     },
   };
 }
+
+test("missing authentication returns 401 before verification or generation", async () => {
+  let verifierCalled = false;
+  let handlerCalled = false;
+  const response = await handleAuthenticatedAIQuizGenerationRequest(jsonRequest(requestInput), {
+    authenticateRequest: (request) => authenticateAIQuizRequest(request, {
+      verifyAccessToken: async () => {
+        verifierCalled = true;
+        return requestContext.authenticatedUserId;
+      },
+    }),
+    handleRequest: async () => {
+      handlerCalled = true;
+      return new Response(null, { status: 204 });
+    },
+  });
+  const result = await readResult(response);
+  assert.equal(response.status, 401);
+  assert.equal(result.ok ? null : result.error.code, "AI_QUIZ_UNAUTHORIZED");
+  assert.equal(verifierCalled, false);
+  assert.equal(handlerCalled, false);
+});
+
+test("invalid or expired authentication returns 401 before generation", async () => {
+  let verifiedToken = "";
+  let handlerCalled = false;
+  const response = await handleAuthenticatedAIQuizGenerationRequest(authenticatedJsonRequest(requestInput), {
+    authenticateRequest: (request) => authenticateAIQuizRequest(request, {
+      verifyAccessToken: async (accessToken) => {
+        verifiedToken = accessToken;
+        return null;
+      },
+    }),
+    handleRequest: async () => {
+      handlerCalled = true;
+      return new Response(null, { status: 204 });
+    },
+  });
+  assert.equal(response.status, 401);
+  assert.equal(verifiedToken, testAccessToken);
+  assert.equal(handlerCalled, false);
+});
+
+test("malformed bearer authentication is rejected before token verification or generation", async () => {
+  let verifierCalled = false;
+  let handlerCalled = false;
+  const request = authenticatedJsonRequest(requestInput, "short");
+  const response = await handleAuthenticatedAIQuizGenerationRequest(request, {
+    authenticateRequest: (incomingRequest) => authenticateAIQuizRequest(incomingRequest, {
+      verifyAccessToken: async () => {
+        verifierCalled = true;
+        return requestContext.authenticatedUserId;
+      },
+    }),
+    handleRequest: async () => {
+      handlerCalled = true;
+      return new Response(null, { status: 204 });
+    },
+  });
+  assert.equal(response.status, 401);
+  assert.equal(verifierCalled, false);
+  assert.equal(handlerCalled, false);
+});
+
+test("verified Supabase identity reaches generation before provider creation", async () => {
+  const provider = providerReturning(validDraft());
+  let receivedUserId = "";
+  const response = await handleAuthenticatedAIQuizGenerationRequest(authenticatedJsonRequest(requestInput), {
+    authenticateRequest: (request) => authenticateAIQuizRequest(request, {
+      verifyAccessToken: async () => requestContext.authenticatedUserId,
+    }),
+    handleRequest: async (request, context) => {
+      receivedUserId = context.authenticatedUserId;
+      return handleGenerationWithContext(request, context, {
+        env: { OPENAI_API_KEY: "secret", NODE_ENV: "test" },
+        limiter: allowLimiter,
+        providerFactory: () => provider,
+      });
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(receivedUserId, requestContext.authenticatedUserId);
+  assert.equal(provider.calls, 1);
+});
+
+test("request bodies cannot supply or replace authenticated identity", async () => {
+  let receivedUserId = "";
+  let providerCreated = false;
+  const response = await handleAuthenticatedAIQuizGenerationRequest(authenticatedJsonRequest({
+    ...requestInput,
+    userId: "attacker-controlled-user",
+  }), {
+    authenticateRequest: async () => requestContext.authenticatedUserId,
+    handleRequest: async (request, context) => {
+      receivedUserId = context.authenticatedUserId;
+      return handleGenerationWithContext(request, context, {
+        env: { OPENAI_API_KEY: "secret", NODE_ENV: "test" },
+        limiter: allowLimiter,
+        providerFactory: () => {
+          providerCreated = true;
+          return providerReturning(validDraft());
+        },
+      });
+    },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(receivedUserId, requestContext.authenticatedUserId);
+  assert.equal(providerCreated, false);
+});
 
 test("OpenAI Responses request uses the configured model and strict schema without tools", async () => {
   const captured: OpenAIResponseCreateBody[] = [];
@@ -442,6 +579,25 @@ test("request rate limiting blocks excess attempts with Retry-After", async () =
   assert.equal(third.status, 200);
 });
 
+test("generation consumes verified-user and request-abuse rate-limit buckets", async () => {
+  const consumedKeys: string[] = [];
+  const response = await handleGenerationWithContext(jsonRequest(requestInput), requestContext, {
+    env: { OPENAI_API_KEY: "secret", NODE_ENV: "test" },
+    limiter: {
+      consume(key) {
+        consumedKeys.push(key);
+        return { allowed: true, remaining: 3 };
+      },
+    },
+    providerFactory: () => providerReturning(validDraft()),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(consumedKeys, [
+    rateLimitKeyForUser(requestContext.authenticatedUserId),
+    rateLimitKeyForRequest(jsonRequest(requestInput)),
+  ]);
+});
+
 test("rate-limit identity trusts only Vercel-controlled headers and bucket storage is bounded", () => {
   const spoofedA = new Request("http://localhost", { headers: { "x-forwarded-for": "192.0.2.1" } });
   const spoofedB = new Request("http://localhost", { headers: { "x-forwarded-for": "192.0.2.2" } });
@@ -450,6 +606,12 @@ test("rate-limit identity trusts only Vercel-controlled headers and bucket stora
   const vercelA = new Request("http://localhost", { headers: { "x-vercel-forwarded-for": "192.0.2.1" } });
   const vercelB = new Request("http://localhost", { headers: { "x-vercel-forwarded-for": "192.0.2.2" } });
   assert.notEqual(rateLimitKeyForRequest(vercelA, true), rateLimitKeyForRequest(vercelB, true));
+
+  const userA = "9b8eaaef-c5ea-4809-bde0-e8008d341f5f";
+  const userB = "7ea7bf23-f012-47d2-9bf6-4d1973c4fa";
+  assert.notEqual(rateLimitKeyForUser(userA), rateLimitKeyForUser(userB));
+  assert.match(rateLimitKeyForUser(userA), /^user_[a-z0-9]+$/);
+  assert.doesNotMatch(rateLimitKeyForUser(userA), new RegExp(userA));
 
   const limiter = new InMemoryQuizGenerationRateLimiter(1, 60_000, () => 1_000, 2);
   assert.equal(limiter.consume("first").allowed, true);

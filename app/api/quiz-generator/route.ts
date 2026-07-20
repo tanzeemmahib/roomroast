@@ -1,8 +1,8 @@
-import { handleAIQuizGenerationRequest } from "@/lib/ai-quiz/http-handler";
+import { handleAuthenticatedAIQuizGenerationRequest } from "@/lib/ai-quiz/authenticated-handler";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  return handleAIQuizGenerationRequest(request);
+  return handleAuthenticatedAIQuizGenerationRequest(request);
 }

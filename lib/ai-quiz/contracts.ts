@@ -32,6 +32,7 @@ export type AIQuizDraft = {
 };
 
 export type AIQuizErrorCode =
+  | "AI_QUIZ_UNAUTHORIZED"
   | "AI_QUIZ_INVALID_REQUEST"
   | "AI_QUIZ_CONFIGURATION"
   | "AI_QUIZ_RATE_LIMITED"

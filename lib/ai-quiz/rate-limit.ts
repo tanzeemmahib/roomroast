@@ -65,3 +65,12 @@ export function rateLimitKeyForRequest(request: Request, trustedVercelHeaders = 
   }
   return `ip_${(hash >>> 0).toString(36)}`;
 }
+
+export function rateLimitKeyForUser(userId: string) {
+  let hash = 2166136261;
+  for (const character of userId) {
+    hash ^= character.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 16777619);
+  }
+  return `user_${(hash >>> 0).toString(36)}`;
+}

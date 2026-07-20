@@ -14,6 +14,7 @@ import {
 import {
   InMemoryQuizGenerationRateLimiter,
   rateLimitKeyForRequest,
+  rateLimitKeyForUser,
   type QuizGenerationRateLimiter,
 } from "./rate-limit";
 import { AI_QUIZ_REQUEST_LIMITS, validateAIQuizGenerationRequest } from "./request-validation";
@@ -31,6 +32,10 @@ type HandlerDependencies = {
   limiter?: QuizGenerationRateLimiter;
   providerFactory?: (configuration: { apiKey: string; model: string }) => QuizGenerationProvider;
   mockGenerator?: (request: AIQuizGenerationRequest) => ReturnType<typeof generateDevelopmentMockDraft>;
+};
+
+export type AIQuizRequestContext = {
+  authenticatedUserId: string;
 };
 
 const defaultLimiter = new InMemoryQuizGenerationRateLimiter();
@@ -130,7 +135,14 @@ function developmentMockResponse(
   return successResponse({ ok: true, quiz: validation.value, source: "development-mock" });
 }
 
-export async function handleAIQuizGenerationRequest(request: Request, dependencies: HandlerDependencies = {}) {
+export async function handleAIQuizGenerationRequest(
+  request: Request,
+  context: AIQuizRequestContext,
+  dependencies: HandlerDependencies = {},
+) {
+  if (!context.authenticatedUserId || context.authenticatedUserId.length > 128) {
+    return errorResponse(401, "AI_QUIZ_UNAUTHORIZED", "Sign in to generate a quiz.", false);
+  }
   if (request.method !== "POST") {
     return errorResponse(405, "AI_QUIZ_INVALID_REQUEST", "Only POST requests are supported.", false);
   }
@@ -163,14 +175,24 @@ export async function handleAIQuizGenerationRequest(request: Request, dependenci
     return errorResponse(503, "AI_QUIZ_CONFIGURATION", "AI quiz rate limiting is not configured for this deployment.", false);
   }
   const limiter = dependencies.limiter ?? defaultLimiter;
-  const rateLimit = limiter.consume(rateLimitKeyForRequest(request, env.VERCEL === "1"));
-  if (!rateLimit.allowed) {
+  const userRateLimit = limiter.consume(rateLimitKeyForUser(context.authenticatedUserId));
+  if (!userRateLimit.allowed) {
     return errorResponse(
       429,
       "AI_QUIZ_RATE_LIMITED",
       "Too many quiz-generation requests. Wait before trying again.",
       true,
-      rateLimit.retryAfterSeconds,
+      userRateLimit.retryAfterSeconds,
+    );
+  }
+  const requestRateLimit = limiter.consume(rateLimitKeyForRequest(request, env.VERCEL === "1"));
+  if (!requestRateLimit.allowed) {
+    return errorResponse(
+      429,
+      "AI_QUIZ_RATE_LIMITED",
+      "Too many quiz-generation requests. Wait before trying again.",
+      true,
+      requestRateLimit.retryAfterSeconds,
     );
   }
 
