@@ -2,18 +2,22 @@ import type { Quiz, RoomSettings } from "../types";
 import {
   isValidPlayerAvatarId,
   normalizeProductionRoomCode,
+  parseGameStateRpcResponse,
   parseLobbyStateRpcResponse,
   parseLeaveRoomRpcResponse,
   parseLookupRoomRpcResponse,
   parseRoomLifecycleSessionResponse,
   parseStartGameRpcResponse,
+  parseSubmitAnswerRpcResponse,
   parseUpdateConnectionRpcResponse,
   PRODUCTION_ROOM_CODE_PATTERN,
   validateCreateRoomRpcInput,
 } from "./lifecycle-validation";
 import {
   ROOM_LIFECYCLE_RPC_ERROR_CODES,
+  type AdvanceGameRpcInput,
   type CreateRoomRpcInput,
+  type GameStateRpcResponse,
   type JoinRoomRpcInput,
   type LobbyStateRpcResponse,
   type LeaveRoomRpcInput,
@@ -25,6 +29,8 @@ import {
   type RoomLifecycleSessionResponse,
   type StartGameRpcInput,
   type StartGameRpcResponse,
+  type SubmitAnswerRpcInput,
+  type SubmitAnswerRpcResponse,
   type UpdateConnectionRpcInput,
   type UpdateConnectionRpcResponse,
 } from "./rpc-types";
@@ -56,6 +62,7 @@ export type MultiplayerRpcAdapter = {
 type Validated<T> = { valid: true; data: T } | { valid: false };
 
 const intentionalErrorCodes = new Set<string>(ROOM_LIFECYCLE_RPC_ERROR_CODES);
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function readProviderErrorText(error: unknown) {
   if (typeof error === "string") return error;
@@ -234,6 +241,72 @@ export function createMultiplayerRoomClient(adapter: MultiplayerRpcAdapter | nul
         p_expected_phase: input.expectedPhase,
       }, (value) => {
         const parsed = parseStartGameRpcResponse(value);
+        return parsed && parsed.room.code === code ? validValue(parsed) : invalidValue();
+      });
+    },
+
+    getGameState(roomCode: string) {
+      const code = normalizeProductionRoomCode(roomCode);
+      if (!PRODUCTION_ROOM_CODE_PATTERN.test(code)) {
+        return Promise.resolve<MultiplayerClientResult<GameStateRpcResponse>>({
+          ok: false,
+          error: { code: "MULTIPLAYER_INVALID_REQUEST", retryable: false },
+        });
+      }
+      return execute("roomroast_get_game_state", { p_room_code: code }, (value) => {
+        const parsed = parseGameStateRpcResponse(value);
+        return parsed && parsed.room.code === code ? validValue(parsed) : invalidValue();
+      });
+    },
+
+    submitAnswer(input: SubmitAnswerRpcInput) {
+      const code = normalizeProductionRoomCode(input.roomCode);
+      if (
+        !PRODUCTION_ROOM_CODE_PATTERN.test(code) ||
+        !uuidPattern.test(input.roundId) ||
+        !Number.isSafeInteger(input.questionIndex) ||
+        input.questionIndex < 0 ||
+        !Number.isSafeInteger(input.choiceIndex) ||
+        input.choiceIndex < 0 ||
+        input.choiceIndex > 3
+      ) {
+        return Promise.resolve<MultiplayerClientResult<SubmitAnswerRpcResponse>>({
+          ok: false,
+          error: { code: "MULTIPLAYER_INVALID_REQUEST", retryable: false },
+        });
+      }
+      return execute("roomroast_submit_answer", {
+        p_room_code: code,
+        p_round_id: input.roundId,
+        p_question_index: input.questionIndex,
+        p_choice_index: input.choiceIndex,
+      }, (value) => {
+        const parsed = parseSubmitAnswerRpcResponse(value);
+        return parsed && parsed.roundId === input.roundId && parsed.questionIndex === input.questionIndex
+          ? validValue(parsed)
+          : invalidValue();
+      });
+    },
+
+    advanceGame(input: AdvanceGameRpcInput) {
+      const code = normalizeProductionRoomCode(input.roomCode);
+      if (
+        !PRODUCTION_ROOM_CODE_PATTERN.test(code) ||
+        !uuidPattern.test(input.expectedRoundId) ||
+        !Number.isSafeInteger(input.expectedQuestionIndex) ||
+        input.expectedQuestionIndex < 0
+      ) {
+        return Promise.resolve<MultiplayerClientResult<GameStateRpcResponse>>({
+          ok: false,
+          error: { code: "MULTIPLAYER_INVALID_REQUEST", retryable: false },
+        });
+      }
+      return execute("roomroast_advance_game", {
+        p_room_code: code,
+        p_expected_round_id: input.expectedRoundId,
+        p_expected_question_index: input.expectedQuestionIndex,
+      }, (value) => {
+        const parsed = parseGameStateRpcResponse(value);
         return parsed && parsed.room.code === code ? validValue(parsed) : invalidValue();
       });
     },
@@ -502,6 +575,22 @@ export function multiplayerErrorMessage(error: MultiplayerClientError) {
       return "Your room membership could not be restored. Join the room again.";
     case "ROOMROAST_HOST_PLAYER_UNAVAILABLE":
       return "The authoritative host could not be restored for this room.";
+    case "ROOMROAST_INVALID_ANSWER":
+      return "That answer choice is not valid for the active question.";
+    case "ROOMROAST_STALE_ROUND":
+      return "The round changed before that action arrived. The latest game state will be loaded.";
+    case "ROOMROAST_ROUND_NOT_ACCEPTING":
+    case "ROOMROAST_ANSWER_LATE":
+      return "This round is no longer accepting answers.";
+    case "ROOMROAST_NOT_ELIGIBLE":
+      return "You were not an eligible player when this round began.";
+    case "ROOMROAST_INVALID_ADVANCE_REQUEST":
+    case "ROOMROAST_ROUND_NOT_READY":
+      return "The current round is not ready to advance.";
+    case "ROOMROAST_GAME_COMPLETED":
+      return "This game has already reached its final leaderboard.";
+    case "ROOMROAST_GAME_NOT_STARTED":
+      return "This room is still waiting for the verified host to start the game.";
     case "MULTIPLAYER_MALFORMED_RESPONSE":
       return "The room returned an invalid response. Please retry.";
     case "MULTIPLAYER_NETWORK_ERROR":

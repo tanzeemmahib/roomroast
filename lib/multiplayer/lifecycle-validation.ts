@@ -1,6 +1,7 @@
 import { ROOM_PHASES, type RoomSettings } from "../types";
 import type {
   CreateRoomRpcInput,
+  GameStateRpcResponse,
   LeaveRoomRpcResponse,
   LobbyStateRpcResponse,
   LookupRoomRpcResponse,
@@ -8,6 +9,7 @@ import type {
   RoomroastPrivateQuestionInput,
   RoomroastPublicQuestionInput,
   StartGameRpcResponse,
+  SubmitAnswerRpcResponse,
   UpdateConnectionRpcResponse,
 } from "./rpc-types";
 import {
@@ -415,24 +417,200 @@ export function parseLobbyStateRpcResponse(value: unknown): LobbyStateRpcRespons
   return hostMatches === 1 ? value as LobbyStateRpcResponse : null;
 }
 
-export function parseStartGameRpcResponse(value: unknown): StartGameRpcResponse | null {
+function hasValidGameStatePlayer(value: unknown) {
+  if (!isRecord(value) || !hasOnlyKeys(value, [
+    "id", "nickname", "avatarId", "connectionState", "score", "streak", "bestStreak",
+    "correctCount", "totalResponseMs", "lastGain", "lastMessage", "joinedAt",
+  ])) return false;
+  return (
+    typeof value.id === "string" &&
+    uuidPattern.test(value.id) &&
+    typeof value.nickname === "string" &&
+    value.nickname.trim().length >= 2 &&
+    value.nickname.trim().length <= 18 &&
+    isValidPlayerAvatarId(value.avatarId) &&
+    typeof value.connectionState === "string" &&
+    roomConnectionStates.has(value.connectionState) &&
+    isNonNegativeInteger(value.score) &&
+    isNonNegativeInteger(value.streak) &&
+    isNonNegativeInteger(value.bestStreak) &&
+    isNonNegativeInteger(value.correctCount) &&
+    isNonNegativeInteger(value.totalResponseMs) &&
+    isNonNegativeInteger(value.lastGain) &&
+    typeof value.lastMessage === "string" &&
+    value.lastMessage.length <= 2000 &&
+    isNonNegativeInteger(value.joinedAt)
+  );
+}
+
+function hasValidGameStateQuestion(value: unknown, questionIndex: number) {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["questionIndex", "prompt", "choices", "timeLimit", "media"])) {
+    return false;
+  }
+  return (
+    value.questionIndex === questionIndex &&
+    typeof value.prompt === "string" &&
+    value.prompt.trim().length >= 1 &&
+    value.prompt.length <= 500 &&
+    Array.isArray(value.choices) &&
+    value.choices.length === 4 &&
+    value.choices.every((choice) => typeof choice === "string" && choice.trim().length >= 1 && choice.length <= 200) &&
+    isNonNegativeInteger(value.timeLimit) &&
+    value.timeLimit >= 1 &&
+    value.timeLimit <= 300 &&
+    (value.media === null || (
+      isRecord(value.media) &&
+      hasOnlyKeys(value.media, ["kind", "url", "alt"]) &&
+      typeof value.media.kind === "string" &&
+      ["image", "audio", "video"].includes(value.media.kind) &&
+      typeof value.media.url === "string" &&
+      value.media.url.length >= 1 &&
+      value.media.url.length <= 2048 &&
+      /^(https:\/\/|\/)/.test(value.media.url) &&
+      (value.media.alt === undefined || (typeof value.media.alt === "string" && value.media.alt.length <= 500))
+    ))
+  );
+}
+
+function hasValidGameStateOwnAnswer(value: unknown, revealed: boolean) {
+  if (value === null) return true;
+  if (!isRecord(value) || !hasOnlyKeys(value, [
+    "choiceIndex", "answeredAt", "responseMs", "correct", "pointsAwarded",
+  ])) return false;
+  return (
+    isNonNegativeInteger(value.choiceIndex) &&
+    value.choiceIndex <= 3 &&
+    isNonNegativeInteger(value.answeredAt) &&
+    isNonNegativeInteger(value.responseMs) &&
+    (revealed ? typeof value.correct === "boolean" : value.correct === null) &&
+    (revealed ? isNonNegativeInteger(value.pointsAwarded) : value.pointsAwarded === null)
+  );
+}
+
+function hasValidRevealedAnswer(value: unknown, questionIndex: number) {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["questionIndex", "correctAnswerIndex", "explanation"])) return false;
+  return (
+    value.questionIndex === questionIndex &&
+    isNonNegativeInteger(value.correctAnswerIndex) &&
+    value.correctAnswerIndex <= 3 &&
+    (value.explanation === null || (typeof value.explanation === "string" && value.explanation.length <= 2000))
+  );
+}
+
+export function parseGameStateRpcResponse(value: unknown): GameStateRpcResponse | null {
   if (!isRecord(value) || !hasOnlyKeys(value, ["room"]) || !isRecord(value.room)) return null;
   const room = value.room;
+  if (!hasOnlyKeys(room, [
+    "code", "status", "phase", "quizTitle", "currentQuestion", "totalQuestions", "roundId",
+    "questionStartedAt", "answerDeadline", "roundResolvedAt", "serverNow", "answerCount",
+    "eligiblePlayerCount", "hostPlayerId", "currentPlayerId", "currentPlayerEligible", "isHost", "canAdvance", "players",
+    "currentQuestionData", "myAnswer", "revealedAnswer",
+  ])) return null;
+
+  const revealed = room.phase === "reveal" || room.phase === "leaderboard" || room.phase === "final";
   if (
-    !hasOnlyKeys(room, ["code", "status", "phase", "updatedAt", "version", "activePlayerCount"]) ||
     typeof room.code !== "string" ||
     !PRODUCTION_ROOM_CODE_PATTERN.test(room.code) ||
-    room.status !== "in_progress" ||
-    room.phase !== "lobby" ||
-    !isNonNegativeInteger(room.updatedAt) ||
-    !isNonNegativeInteger(room.version) ||
-    room.version < 1 ||
-    !isNonNegativeInteger(room.activePlayerCount) ||
-    room.activePlayerCount < 2
+    typeof room.status !== "string" ||
+    !roomLifecycleStatuses.has(room.status) ||
+    typeof room.phase !== "string" ||
+    !["question", "reveal", "leaderboard", "final"].includes(room.phase) ||
+    typeof room.quizTitle !== "string" ||
+    room.quizTitle.trim().length < 1 ||
+    room.quizTitle.length > 160 ||
+    !isNonNegativeInteger(room.currentQuestion) ||
+    !isNonNegativeInteger(room.totalQuestions) ||
+    room.totalQuestions < 1 ||
+    room.currentQuestion >= room.totalQuestions ||
+    typeof room.roundId !== "string" ||
+    !uuidPattern.test(room.roundId) ||
+    !isNullableNonNegativeInteger(room.questionStartedAt) ||
+    !isNullableNonNegativeInteger(room.answerDeadline) ||
+    !isNullableNonNegativeInteger(room.roundResolvedAt) ||
+    !isNonNegativeInteger(room.serverNow) ||
+    !isNonNegativeInteger(room.answerCount) ||
+    !isNonNegativeInteger(room.eligiblePlayerCount) ||
+    room.answerCount > room.eligiblePlayerCount ||
+    typeof room.hostPlayerId !== "string" ||
+    !uuidPattern.test(room.hostPlayerId) ||
+    typeof room.currentPlayerId !== "string" ||
+    !uuidPattern.test(room.currentPlayerId) ||
+    typeof room.currentPlayerEligible !== "boolean" ||
+    typeof room.isHost !== "boolean" ||
+    room.isHost !== (room.currentPlayerId === room.hostPlayerId) ||
+    typeof room.canAdvance !== "boolean" ||
+    room.canAdvance !== (room.isHost && room.phase === "reveal") ||
+    !Array.isArray(room.players) ||
+    room.players.length < 1 ||
+    !room.players.every(hasValidGameStatePlayer) ||
+    !hasValidGameStateQuestion(room.currentQuestionData, room.currentQuestion) ||
+    !hasValidGameStateOwnAnswer(room.myAnswer, revealed)
   ) {
     return null;
   }
-  return value as StartGameRpcResponse;
+
+  if (
+    (room.phase === "question" && (
+      room.status !== "in_progress" ||
+      room.questionStartedAt === null ||
+      room.answerDeadline === null ||
+      room.roundResolvedAt !== null ||
+      room.revealedAnswer !== null
+    )) ||
+    ((room.phase === "reveal" || room.phase === "leaderboard") && (
+      room.status !== "in_progress" ||
+      room.questionStartedAt === null ||
+      room.answerDeadline === null ||
+      room.roundResolvedAt === null ||
+      !hasValidRevealedAnswer(room.revealedAnswer, room.currentQuestion)
+    )) ||
+    (room.phase === "final" && (
+      room.status !== "completed" ||
+      room.questionStartedAt !== null ||
+      room.answerDeadline !== null ||
+      room.roundResolvedAt === null ||
+      !hasValidRevealedAnswer(room.revealedAnswer, room.currentQuestion)
+    ))
+  ) {
+    return null;
+  }
+
+  const playerIds = room.players.map((player) => (player as { id: string }).id);
+  if (
+    new Set(playerIds).size !== playerIds.length ||
+    !playerIds.includes(room.hostPlayerId) ||
+    !playerIds.includes(room.currentPlayerId)
+  ) {
+    return null;
+  }
+  return value as GameStateRpcResponse;
+}
+
+export function parseStartGameRpcResponse(value: unknown): StartGameRpcResponse | null {
+  const state = parseGameStateRpcResponse(value);
+  return state?.room.status === "in_progress" && state.room.phase === "question" ? state : null;
+}
+
+export function parseSubmitAnswerRpcResponse(value: unknown): SubmitAnswerRpcResponse | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, [
+    "accepted", "duplicate", "late", "roundId", "questionIndex", "submitted",
+  ])) return null;
+  if (
+    typeof value.accepted !== "boolean" ||
+    typeof value.duplicate !== "boolean" ||
+    typeof value.late !== "boolean" ||
+    typeof value.roundId !== "string" ||
+    !uuidPattern.test(value.roundId) ||
+    !isNonNegativeInteger(value.questionIndex) ||
+    typeof value.submitted !== "boolean" ||
+    (value.accepted && (value.duplicate || value.late || !value.submitted)) ||
+    (value.duplicate && (value.accepted || value.late || !value.submitted)) ||
+    (value.late && (value.accepted || value.duplicate || value.submitted)) ||
+    (!value.accepted && !value.duplicate && !value.late)
+  ) {
+    return null;
+  }
+  return value as SubmitAnswerRpcResponse;
 }
 
 export function parseLeaveRoomRpcResponse(value: unknown): LeaveRoomRpcResponse | null {

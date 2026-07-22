@@ -81,15 +81,94 @@ export type StartGameRpcInput = {
   expectedPhase: "lobby";
 };
 
-export type StartGameRpcResponse = {
-  room: {
-    code: string;
-    status: "in_progress";
-    phase: "lobby";
-    updatedAt: number;
-    version: number;
-    activePlayerCount: number;
-  };
+export type GameStatePlayer = {
+  id: string;
+  nickname: string;
+  avatarId: string;
+  connectionState: RoomConnectionState;
+  score: number;
+  streak: number;
+  bestStreak: number;
+  correctCount: number;
+  totalResponseMs: number;
+  lastGain: number;
+  lastMessage: string;
+  joinedAt: number;
+};
+
+export type GameStateQuestion = {
+  questionIndex: number;
+  prompt: string;
+  choices: string[];
+  timeLimit: number;
+  media: RoomroastPublicQuestion["media"];
+};
+
+export type GameStateOwnAnswer = {
+  choiceIndex: number;
+  answeredAt: number;
+  responseMs: number;
+  correct: boolean | null;
+  pointsAwarded: number | null;
+};
+
+export type GameStateRevealedAnswer = {
+  questionIndex: number;
+  correctAnswerIndex: number;
+  explanation: string | null;
+};
+
+export type GameStateRoom = {
+  code: string;
+  status: RoomLifecyclePublicStatus;
+  phase: RoomPhase;
+  quizTitle: string;
+  currentQuestion: number;
+  totalQuestions: number;
+  roundId: string;
+  questionStartedAt: number | null;
+  answerDeadline: number | null;
+  roundResolvedAt: number | null;
+  serverNow: number;
+  answerCount: number;
+  eligiblePlayerCount: number;
+  hostPlayerId: string;
+  currentPlayerId: string;
+  currentPlayerEligible: boolean;
+  isHost: boolean;
+  canAdvance: boolean;
+  players: GameStatePlayer[];
+  currentQuestionData: GameStateQuestion;
+  myAnswer: GameStateOwnAnswer | null;
+  revealedAnswer: GameStateRevealedAnswer | null;
+};
+
+export type GameStateRpcResponse = {
+  room: GameStateRoom;
+};
+
+export type StartGameRpcResponse = GameStateRpcResponse;
+
+export type SubmitAnswerRpcInput = {
+  roomCode: string;
+  roundId: string;
+  questionIndex: number;
+  choiceIndex: number;
+};
+
+export type SubmitAnswerRpcResponse = {
+  accepted: boolean;
+  duplicate: boolean;
+  late: boolean;
+  roundId: string;
+  questionIndex: number;
+  submitted: boolean;
+};
+
+export type AdvanceGameRpcInput = {
+  roomCode: string;
+  expectedRoundId: string;
+  expectedQuestionIndex: number;
 };
 
 export type LeaveRoomRpcInput = {
@@ -147,6 +226,15 @@ export const ROOM_LIFECYCLE_RPC_ERROR_CODES = [
   "ROOMROAST_NOT_ENOUGH_PLAYERS",
   "ROOMROAST_HOST_CANNOT_LEAVE",
   "ROOMROAST_HOST_PLAYER_UNAVAILABLE",
+  "ROOMROAST_INVALID_ANSWER",
+  "ROOMROAST_STALE_ROUND",
+  "ROOMROAST_ROUND_NOT_ACCEPTING",
+  "ROOMROAST_ANSWER_LATE",
+  "ROOMROAST_NOT_ELIGIBLE",
+  "ROOMROAST_INVALID_ADVANCE_REQUEST",
+  "ROOMROAST_ROUND_NOT_READY",
+  "ROOMROAST_GAME_COMPLETED",
+  "ROOMROAST_GAME_NOT_STARTED",
   "ROOMROAST_INTERNAL_ERROR",
 ] as const;
 export type RoomLifecycleRpcErrorCode = (typeof ROOM_LIFECYCLE_RPC_ERROR_CODES)[number];
@@ -196,5 +284,26 @@ export type RoomLifecycleRpcMap = {
   roomroast_get_lobby_state: {
     Args: { p_room_code: string };
     Returns: LobbyStateRpcResponse;
+  };
+  roomroast_get_game_state: {
+    Args: { p_room_code: string };
+    Returns: GameStateRpcResponse;
+  };
+  roomroast_submit_answer: {
+    Args: {
+      p_room_code: string;
+      p_round_id: string;
+      p_question_index: number;
+      p_choice_index: number;
+    };
+    Returns: SubmitAnswerRpcResponse;
+  };
+  roomroast_advance_game: {
+    Args: {
+      p_room_code: string;
+      p_expected_round_id: string;
+      p_expected_question_index: number;
+    };
+    Returns: GameStateRpcResponse;
   };
 };

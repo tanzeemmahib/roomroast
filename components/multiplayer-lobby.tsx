@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { Brand, TinyPill } from "@/components/brand";
+import { MultiplayerGame } from "@/components/multiplayer-game";
 import { AnimatedNumber } from "@/components/ui/animated-number";
 import { Icons } from "@/components/ui/icons";
 import { useAuth } from "@/hooks/useAuth";
@@ -199,7 +200,9 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
     return refreshAuthoritativeLobby(current);
   }, [refreshAuthoritativeLobby]);
 
-  const realtimeSessionKey = loadState.kind === "ready" ? lobbySessionKey(loadState.data) : null;
+  const realtimeSessionKey = loadState.kind === "ready" && loadState.data.lobby.room.phase === "lobby"
+    ? lobbySessionKey(loadState.data)
+    : null;
 
   useEffect(() => {
     if (
@@ -468,6 +471,7 @@ export function MultiplayerLobby({ code: routeCode }: { code: string }) {
 
   const { lobby, currentPlayerId, isHost } = loadState.data;
   const room = lobby.room;
+  if (room.phase !== "lobby") return <MultiplayerGame code={room.code} />;
   const mode = MODE_INFO[room.settings.mode];
   const currentPlayer = room.players.find((player) => player.id === currentPlayerId);
   const startInput = authoritativeStartInput(loadState.data);

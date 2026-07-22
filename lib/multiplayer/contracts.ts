@@ -1,15 +1,17 @@
 import { LANDING_DEMO_CODE, normalizeRoomCode } from "../room-code";
-import type { GameRoom, RoomPhase } from "../types";
+import type { GameRoom } from "../types";
 import type { GameReactionEvent, ReactionId } from "../reactions/reaction-types";
 import type { ParticipantReadableRoom } from "./public-question-types";
 import type {
   CreateRoomRpcInput,
+  GameStateRpcResponse,
   JoinRoomRpcInput,
   LeaveRoomRpcResponse,
   LookupRoomRpcResponse,
   ReconnectPlayerRpcInput,
   RoomConnectionState,
   StartGameRpcResponse,
+  SubmitAnswerRpcResponse,
   UpdateConnectionRpcResponse,
 } from "./rpc-types";
 
@@ -37,15 +39,6 @@ export type MultiplayerRoomSession =
 
 export type MultiplayerSubscription = {
   unsubscribe(): void;
-};
-
-export type MultiplayerMutationResult = {
-  room: ParticipantReadableRoom;
-};
-
-export type SubmitAnswerResult = MultiplayerMutationResult & {
-  accepted: boolean;
-  duplicate: boolean;
 };
 
 export type LocalDemoRoute = {
@@ -80,25 +73,20 @@ export interface MultiplayerTransport {
 
   startGame(input: { code: string; expectedPhase: "lobby" }): Promise<StartGameRpcResponse>;
 
+  getGameState(code: string): Promise<GameStateRpcResponse>;
+
   submitAnswer(input: {
     code: string;
-    playerId: string;
+    roundId: string;
     questionIndex: number;
     choiceIndex: number;
-  }): Promise<SubmitAnswerResult>;
+  }): Promise<SubmitAnswerRpcResponse>;
 
-  finalizeRound(input: {
+  advanceGame(input: {
     code: string;
+    expectedRoundId: string;
     expectedQuestionIndex: number;
-    reason: "timer" | "all-answered" | "manual";
-  }): Promise<MultiplayerMutationResult>;
-
-  advancePhase(input: {
-    code: string;
-    expectedPhase: RoomPhase;
-    targetPhase: RoomPhase;
-    nextQuestionIndex?: number;
-  }): Promise<MultiplayerMutationResult>;
+  }): Promise<GameStateRpcResponse>;
 
   sendReaction(input: {
     code: string;
