@@ -135,10 +135,61 @@ const startedResponse: StartGameRpcResponse = {
   room: {
     code: "ABC234",
     status: "in_progress",
-    phase: "lobby",
-    updatedAt: 1_700_000_000_500,
-    version: 2,
-    activePlayerCount: 2,
+    phase: "question",
+    quizTitle: "Everything Test",
+    currentQuestion: 0,
+    totalQuestions: 2,
+    roundId: "6f9642f3-d6af-4cdd-a3e8-c9ab55a04015",
+    questionStartedAt: 1_700_000_000_500,
+    answerDeadline: 1_700_000_015_500,
+    roundResolvedAt: null,
+    serverNow: 1_700_000_000_500,
+    answerCount: 0,
+    eligiblePlayerCount: 2,
+    hostPlayerId,
+    currentPlayerId: hostPlayerId,
+    currentPlayerEligible: true,
+    isHost: true,
+    canAdvance: false,
+    players: [
+      {
+        id: hostPlayerId,
+        nickname: "Nova",
+        avatarId: "blaze",
+        connectionState: "connected",
+        score: 0,
+        streak: 0,
+        bestStreak: 0,
+        correctCount: 0,
+        totalResponseMs: 0,
+        lastGain: 0,
+        lastMessage: "Ready.",
+        joinedAt: 1_700_000_000_000,
+      },
+      {
+        id: otherPlayerId,
+        nickname: "Host",
+        avatarId: "brain",
+        connectionState: "connected",
+        score: 0,
+        streak: 0,
+        bestStreak: 0,
+        correctCount: 0,
+        totalResponseMs: 0,
+        lastGain: 0,
+        lastMessage: "Ready.",
+        joinedAt: 1_700_000_000_100,
+      },
+    ],
+    currentQuestionData: {
+      questionIndex: 0,
+      prompt: "Question?",
+      choices: ["A", "B", "C", "D"],
+      timeLimit: 15,
+      media: null,
+    },
+    myAnswer: null,
+    revealedAnswer: null,
   },
 };
 
@@ -246,12 +297,12 @@ test("only the authoritative host receives a start input", () => {
   }), null);
 });
 
-test("validated start state preserves the lobby and fabricates no gameplay", () => {
+test("validated start state switches the production room to the secure game handoff", () => {
   const applied = applyStartGameResponse(restored, startedResponse);
   assert.equal(applied.ok, true);
   if (!applied.ok) return;
   assert.equal(applied.data.lobby.room.status, "in_progress");
-  assert.equal(applied.data.lobby.room.phase, "lobby");
+  assert.equal(applied.data.lobby.room.phase, "question");
   assert.deepEqual(applied.data.lobby.room.players, lobby.room.players);
   assert.strictEqual(applied.data.session, session);
   assert.equal(applied.data.session.room.currentQuestionData, null);
@@ -261,7 +312,7 @@ test("validated start state preserves the lobby and fabricates no gameplay", () 
 
 test("authoritative refresh reconciles the current participant after start", async () => {
   const startedLobby: LobbyStateRpcResponse = {
-    room: { ...lobby.room, status: "in_progress", phase: "lobby" },
+    room: { ...lobby.room, status: "in_progress", phase: "question" },
   };
   const { adapter, calls } = fakeAdapter(() => ({ data: startedLobby, error: null }));
   const result = await refreshMultiplayerLobby(restored, createMultiplayerRoomClient(adapter));

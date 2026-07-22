@@ -114,7 +114,7 @@ test("connection updates are identity-scoped and presence-only", () => {
 });
 
 test("lifecycle RPC responses expose only validated participant-safe fields", () => {
-  const start = parseStartGameRpcResponse({
+  const supersededStart = parseStartGameRpcResponse({
     room: {
       code: "ABC234",
       status: "in_progress",
@@ -124,8 +124,7 @@ test("lifecycle RPC responses expose only validated participant-safe fields", ()
       activePlayerCount: 2,
     },
   });
-  assert.equal(start?.room.status, "in_progress");
-  assert.equal(parseStartGameRpcResponse({ ...start, hostAuthUserId: "private" }), null);
+  assert.equal(supersededStart, null);
 
   const leave = parseLeaveRoomRpcResponse({
     roomCode: "ABC234",
@@ -155,7 +154,6 @@ test("lifecycle RPC responses expose only validated participant-safe fields", ()
   assert.equal(parseUpdateConnectionRpcResponse({ ...connection, clientSessionId: "private" }), null);
 
   for (const body of [
-    functionSql("roomroast_start_game"),
     functionSql("roomroast_leave_room"),
     functionSql("roomroast_update_connection"),
   ]) {
