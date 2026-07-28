@@ -1,5 +1,7 @@
 import { RoomGame } from "@/components/room-game";
 import { MultiplayerLobby } from "@/components/multiplayer-lobby";
+import { GameMasterRoom } from "@/components/ai-game-master/game-master-room";
+import { VoiceRoom } from "@/components/voice/voice-room";
 import { roomTransportKindFor } from "@/lib/multiplayer/contracts";
 
 export default async function RoomPage({
@@ -18,5 +20,11 @@ export default async function RoomPage({
   });
   return transport === "local-demo"
     ? <RoomGame code={normalizedCode} />
-    : <MultiplayerLobby code={normalizedCode} />;
+    : (
+      <GameMasterRoom key={normalizedCode} code={normalizedCode}>
+        <VoiceRoom code={normalizedCode}>
+          <MultiplayerLobby code={normalizedCode} />
+        </VoiceRoom>
+      </GameMasterRoom>
+    );
 }

@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Icons } from "@/components/ui/icons";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import { getResults } from "@/lib/storage";
 import type { GameResult } from "@/lib/types";
 import { AccountLoading, AccountShell } from "./account-shell";
+import { ProductionLeaderboard } from "./production-leaderboard";
 import styles from "./account.module.css";
 
 type ResultFilter = "all" | "rooms" | "solo";
@@ -17,6 +19,11 @@ const filters: { id: ResultFilter; label: string }[] = [
 ];
 
 export function LeaderboardPage() {
+  if (isSupabaseConfigured) return <ProductionLeaderboard />;
+  return <LocalLeaderboardPage />;
+}
+
+function LocalLeaderboardPage() {
   const [results, setResults] = useState<GameResult[]>([]);
   const [filter, setFilter] = useState<ResultFilter>("all");
   const [hydrated, setHydrated] = useState(false);

@@ -8,6 +8,11 @@ import { TinyPill } from "@/components/brand";
 import { Icons } from "@/components/ui/icons";
 import { useAuth } from "@/hooks/useAuth";
 import {
+  joinFailureCategory,
+  reconnectFailureCategory,
+} from "@/lib/analytics/categories";
+import { recordBrowserTelemetry } from "@/lib/analytics/browser-telemetry";
+import {
   normalizeProductionRoomCode,
   PRODUCTION_ROOM_CODE_PATTERN,
 } from "@/lib/multiplayer/lifecycle-validation";
@@ -192,6 +197,11 @@ export default function JoinPage() {
         });
         if (!mounted.current) return;
         if (!reconnect.ok) {
+          void recordBrowserTelemetry({
+            eventType: "reconnect.failed",
+            category: reconnectFailureCategory(reconnect.error.code),
+            roomCode: productionCode,
+          });
           setJoinError(multiplayerErrorMessage(reconnect.error), "room");
           return;
         }
@@ -214,14 +224,33 @@ export default function JoinPage() {
       const lookup = await multiplayerRoomClient.lookupRoom(productionCode);
       if (!mounted.current) return;
       if (!lookup.ok) {
+        void recordBrowserTelemetry({
+          eventType: "join.failed",
+          category: joinFailureCategory(lookup.error.code),
+          roomCode: productionCode,
+        });
         setJoinError(multiplayerErrorMessage(lookup.error), "room");
         return;
       }
       if (!lookup.data) {
+        void recordBrowserTelemetry({
+          eventType: "join.failed",
+          category: "not_found",
+          roomCode: productionCode,
+        });
         setJoinError("Room not found. Check the code and try again.", "room");
         return;
       }
       if (!lookup.data.joinable) {
+        void recordBrowserTelemetry({
+          eventType: "join.failed",
+          category: lookup.data.joinStatus === "full"
+            ? "full"
+            : lookup.data.joinStatus === "started"
+              ? "started"
+              : "closed",
+          roomCode: productionCode,
+        });
         setJoinError(
           lookup.data.joinStatus === "full"
             ? "That room is already full."
@@ -241,10 +270,20 @@ export default function JoinPage() {
       });
       if (!mounted.current) return;
       if (!joined.ok) {
+        void recordBrowserTelemetry({
+          eventType: "join.failed",
+          category: joinFailureCategory(joined.error.code),
+          roomCode: productionCode,
+        });
         setJoinError(multiplayerErrorMessage(joined.error), "room");
         return;
       }
       if (!joined.data.actor.playerId) {
+        void recordBrowserTelemetry({
+          eventType: "join.failed",
+          category: "unknown",
+          roomCode: productionCode,
+        });
         setJoinError("The room joined, but your participant identity could not be verified.", "room");
         return;
       }

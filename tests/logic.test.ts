@@ -106,6 +106,31 @@ test("Supabase accepts current publishable keys and legacy anon JWTs only", () =
   assert.equal(isValidSupabaseConfig("https://example.com", publishable), false);
 });
 
+test("Supabase accepts exact local loopback URLs only outside production", () => {
+  const publishable = `sb_publishable_${"a".repeat(24)}`;
+  const localUrls = [
+    "http://127.0.0.1:54321",
+    "http://localhost:54321",
+    "http://[::1]:54321",
+  ];
+
+  for (const url of localUrls) {
+    assert.equal(isValidSupabaseConfig(url, publishable, "development"), true);
+    assert.equal(isValidSupabaseConfig(url, publishable, "test"), true);
+    assert.equal(isValidSupabaseConfig(url, publishable, "production"), false);
+  }
+
+  for (const url of [
+    "http://supabase.internal:54321",
+    "http://127.0.0.1",
+    "http://127.0.0.1:54321/rest/v1",
+    "http://user:password@127.0.0.1:54321",
+    "https://127.0.0.1:54321",
+  ]) {
+    assert.equal(isValidSupabaseConfig(url, publishable, "development"), false);
+  }
+});
+
 test("home contract exposes exactly three previews and working primary routes", () => {
   assert.deepEqual([...HERO_PREVIEW_CARD_IDS], ["live-quiz", "live-room", "leaderboard"]);
   assert.equal(new Set(HERO_PREVIEW_CARD_IDS).size, 3);

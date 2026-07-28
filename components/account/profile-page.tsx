@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, type AuthUser } from "@/hooks/useAuth";
 import { getQuizzes, getResults } from "@/lib/storage";
 import type { GameResult } from "@/lib/types";
 import { Icons } from "@/components/ui/icons";
+import { ProductionProfile } from "./production-profile";
 import { AccountLoading, AccountShell } from "./account-shell";
 import styles from "./account.module.css";
 
@@ -20,7 +21,56 @@ function initialsFor(value: string) {
 }
 
 export function ProfilePage() {
-  const { user, loading } = useAuth();
+  const { user, loading, mode } = useAuth();
+
+  if (loading) return <AccountLoading label="Loading profile" />;
+  if (mode === "supabase") {
+    return user?.provider === "supabase"
+      ? <ProductionProfile />
+      : <ProductionProfileSignIn />;
+  }
+
+  return <LocalProfilePage user={user} />;
+}
+
+function ProductionProfileSignIn() {
+  return (
+    <AccountShell>
+      <header className={styles.pageHeader}>
+        <div className={styles.pageHeaderCopy}>
+          <span className={styles.eyebrow}>Profile</span>
+          <h1>Your player identity.</h1>
+          <p>
+            Sign in to view server-awarded XP, achievements, and completed
+            multiplayer matches.
+          </p>
+        </div>
+        <div className={styles.headerControls}>
+          <Link
+            href="/login?next=/profile"
+            className={`${styles.button} ${styles.buttonPrimary}`}
+          >
+            Sign in <Icons.ArrowRight size={17} />
+          </Link>
+        </div>
+      </header>
+      <div className={`${styles.panel} ${styles.empty}`}>
+        <div>
+          <span className={styles.emptyIcon}>
+            <Icons.User size={24} />
+          </span>
+          <h2>Account required</h2>
+          <p>
+            Production progression is private by default and is never inferred
+            from browser-local scores.
+          </p>
+        </div>
+      </div>
+    </AccountShell>
+  );
+}
+
+function LocalProfilePage({ user }: { user: AuthUser | null }) {
   const initializedName = useRef(false);
   const [results, setResults] = useState<GameResult[]>([]);
   const [quizCount, setQuizCount] = useState(0);
@@ -44,7 +94,7 @@ export function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    if (loading || initializedName.current) return;
+    if (initializedName.current) return;
     initializedName.current = true;
     const timer = window.setTimeout(() => {
       try {
@@ -54,7 +104,7 @@ export function ProfilePage() {
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loading, user?.name]);
+  }, [user?.name]);
 
   const stats = useMemo(() => {
     const soloScores = results.flatMap((result) => typeof result.percentage === "number" ? [result.percentage] : []);
@@ -79,8 +129,6 @@ export function ProfilePage() {
     setSaved(true);
     window.setTimeout(() => setSaved(false), 1600);
   }
-
-  if (loading) return <AccountLoading label="Loading profile" />;
 
   const displayName = name || user?.name || "Guest Roaster";
 

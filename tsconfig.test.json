@@ -17,16 +17,23 @@
   },
   "include": [
     "tests/**/*.test.ts",
+    "lib/ai-game-master/**/*.ts",
     "lib/ai-quiz/**/*.ts",
+    "lib/analytics/**/*.ts",
+    "lib/events/**/*.ts",
     "lib/home-contract.ts",
     "lib/loading.ts",
     "lib/multiplayer/**/*.ts",
+    "lib/progression/**/*.ts",
     "lib/reactions/reaction-config.ts",
     "lib/reactions/reaction-types.ts",
     "lib/reactions/reaction-validation.ts",
+    "lib/replay/**/*.ts",
     "lib/room-code.ts",
+    "lib/spectator/**/*.ts",
     "lib/supabase-config.ts",
     "lib/supabase/multiplayer-client.ts",
-    "lib/theme.ts"
+    "lib/theme.ts",
+    "lib/voice/**/*.ts"
   ]
 }
