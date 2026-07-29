@@ -1,438 +1,426 @@
 # RoomRoast
 
-RoomRoast is a real-time multiplayer party-game platform where players join private rooms, play synchronized matches across separate browsers, submit roasts to each other, vote anonymously, and trust the server to keep every score, phase, and timer honest.
+<p align="center">
+  <strong>A server-authoritative multiplayer quiz game built for fast, competitive game nights.</strong>
+</p>
 
-This README documents the **actual state of the codebase**, not a roadmap. Every claim below links back to a file or migration that proves it.
+<p align="center">
+  RoomRoast combines private rooms, synchronized rounds, live reactions, peer-to-peer voice,
+  reconnect support, and deterministic scoring in a responsive Next.js application.
+</p>
 
----
+<p align="center">
+  <a href="#product-overview">Product</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#testing-and-verification">Verification</a> ·
+  <a href="#local-development">Run locally</a> ·
+  <a href="https://github.com/tanzeemmahib/roomroast/issues">Issues</a>
+</p>
 
-## Project Status
+<p align="center">
+  <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16.2.9-111111?logo=nextdotjs">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
+  <img alt="Supabase" src="https://img.shields.io/badge/Supabase-PostgreSQL-3FCF8E?logo=supabase&logoColor=white">
+  <img alt="WebRTC" src="https://img.shields.io/badge/voice-WebRTC-2B6CB0">
+  <img alt="Playwright" src="https://img.shields.io/badge/E2E-Playwright-2EAD33?logo=playwright&logoColor=white">
+  <img alt="218 of 218 automated tests passed" src="https://img.shields.io/badge/tests-218%2F218%20passed-2EA44F">
+</p>
 
-RoomRoast is under active development. The shape of the current codebase is:
+<p align="center">
+  <img src="docs/screenshots/landing-desktop.jpg" alt="RoomRoast landing page with the Turn any room into a rivalry headline and live game preview" width="1200">
+</p>
 
-| System | State |
+> **Current status:** the application, contract test suite, public browser tests, and production
+> build are verified locally. The authenticated two-client Playwright suite is implemented and
+> discovered, but its runtime status remains pending until an isolated Supabase test environment
+> is available. It is not reported as passing.
+
+## Product overview
+
+RoomRoast turns a shared quiz into a synchronized social game:
+
+1. Players authenticate, then create a room or join one with a six-character invite code.
+2. The host chooses the quiz and room settings while everyone joins the live lobby.
+3. Each browser receives the same server-controlled question, phase, and deadline.
+4. Players lock answers, react, and optionally talk through audio-only WebRTC.
+5. The backend resolves each round and returns the same ordered final ranking to every participant.
+
+The repository also includes replays, read-only spectator views, profile progression, public
+leaderboards, analytics surfaces, and an optional server-side AI quiz generator. These supporting
+features build on the same authenticated data model; the multiplayer room remains the core product.
+
+## Product showcase
+
+The images below are captures of the application in this repository. Gameplay and results use the
+clearly labelled browser-local demo transport so the documentation capture creates no users or
+Supabase data.
+
+| Host setup | Active answer reveal |
 | --- | --- |
-| **Browser-only multiplayer demo** (`local-demo` transport) | Complete. Runs with no backend, uses `BroadcastChannel` + `localStorage` for cross-tab sync. |
-| **Supabase multiplayer** (rooms, lobby, game, Roast Battle) | Schema, migrations, RPC contracts, and TypeScript wrappers complete. **End-to-end PostgreSQL validation is still pending a Docker-equipped host**; until that pass, the production transport is best treated as *contract-verified, not runtime-verified*. |
-| **Roast Battle mode** | Contracts, parsers, self-vote trigger, moderation blocklist, and UI scaffolding shipped. Final UI polish is in progress; security properties verified by `tests/roast-battle-mode.test.ts` and `tests/roast-battle-multi-user.test.ts`. |
-| **AI quiz generation** | Production `/api/quiz-generator` route with authenticated rate-limiting and a deterministic mock fallback. Requires `OPENAI_API_KEY` for live generations. |
-| **Authentication** | Supabase email/password auth with a self-contained demo fallback (`lib/demo-auth.ts`) when Supabase is not configured. Anonymous guest sign-ins are supported for multiplayer with a CAPTCHA token. |
-| **Voice chat** | Voice-chat foundations ship under `lib/voice/` and `components/voice/`: **media-device handling**, **microphone and connection state management**, **preferences**, **retry logic**, **validation**, **quality tracking**, and **security boundaries**. Full real-time multi-device voice calling is still under development and has not been verified as production-ready. |
-| **Public deployment** | Not yet published. The repository is configured for local Supabase development first. |
-| **Tests** | 172 / 172 passing under Node's built-in test runner. Coverage is contract-focused (RPC signatures, parsers, schema assertions, multi-user simulations through a scripted adapter); the project does not yet run a Playwright multi-browser suite. |
+| <img src="docs/screenshots/host-setup-desktop.jpg" alt="RoomRoast host setup screen for selecting a quiz, game mode, timer, and room settings" width="700"> | <img src="docs/screenshots/gameplay-desktop.png" alt="RoomRoast active answer reveal showing the question, four choices, correct answer, explanation, and host action" width="700"> |
+| A guided launch flow keeps quiz and room configuration in one place. | The active state makes the phase, result, explanation, and next host action explicit. |
 
-The last full validation cycle on this host (Windows, 2026-07-27) reported:
+<p align="center">
+  <img src="docs/screenshots/results-desktop.png" alt="RoomRoast final results screen with podium, scores, and room awards" width="1100">
+</p>
+<p align="center"><em>Final rankings, podium treatment, and room awards.</em></p>
 
-```
-npm run typecheck:    exit 0
-npm run lint:         exit 0
-npm test:             172 pass / 172 tests
-npm run build:        exit 0
-```
+<p align="center">
+  <img src="docs/screenshots/landing-mobile.jpg" alt="RoomRoast landing page at a 390 pixel mobile viewport" width="260">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/screenshots/lobby-mobile.jpg" alt="RoomRoast demo lobby at a 390 pixel mobile viewport with room code and player lineup" width="260">
+</p>
+<p align="center"><em>Purpose-built mobile landing and lobby layouts at 390 px.</em></p>
 
-Live PostgreSQL validation (`npx supabase db reset --local`) was **not** executed — the host's Docker daemon is offline. See [`docs/local-supabase-runtime.md`](docs/local-supabase-runtime.md) for the steps that have not yet been verified on this machine.
+## Engineering highlights
 
----
+### Server authority instead of client consensus
 
-## Why I Built It
+The browser never decides who may host, whether a deadline is still open, whether an answer counts,
+or how scores are ordered. Authenticated PostgreSQL RPCs lock and mutate the relevant room state;
+private correctness data stays separate from the public question projection. Unique constraints and
+RPC checks prevent a player from submitting more than once for the same round.
 
-I wanted a party game that worked across my friends' laptops the first time they tried it — without a setup call, a tutorial, or a script. Most "multiplayer" tutorials fall apart on the second device or the second refresh, and that is the part I wanted to learn how to build.
+Why it matters: two browsers can refresh, lag, or receive events in different orders without
+becoming competing sources of truth.
 
-So RoomRoast became a structured way to practice every layer of a live system at once: a serious schema, authoritative server state, reconnect handling, real-time invalidations, phase-machine discipline, and the unglamorous but important work of validating input from the browser.
+### Realtime as invalidation, not authority
 
----
+Supabase Realtime publishes a small room invalidation record containing a room code, revision, and
+timestamp. Clients validate that payload, coalesce bursts of notifications, and refetch the full
+authoritative lobby or game projection through an RPC.
 
-## Core Features
+Why it matters: duplicated or delayed realtime messages trigger convergence instead of duplicate
+players, submissions, scores, or phase transitions.
 
-Features are listed only if the repository contains code that proves they exist.
+### Refresh and reconnect without trusting local state
 
-### Rooms, codes, and identity
+Local storage keeps only a versioned room code and client-session hint. After reload, the
+authenticated `roomroast_reconnect_player` and projection RPCs restore membership, phase, answer
+lock, score, and host status. Submission gates and latest-request guards stop duplicate in-flight
+actions and stale responses from replacing newer state.
 
-- Six-character public room codes from the Crockford-style alphabet in `lib/room-code.ts`, validated everywhere on both client and server with the same regex (`PRODUCTION_ROOM_CODE_PATTERN`).
-- Server-derived host identity — the browser sends no host flag, the SQL RPC checks `roomroast_room_identities.host_auth_user_id operator(pg_catalog.=) auth.uid()`.
-- Fixed landing-page demo room (`RR482`) acts as a one-click playable preview without any account.
-- Session scoping via `sessionStorage` keys and `lib/multiplayer/reconnect-storage.ts`, which only stores room code + client session ID — never player IDs, scores, or phases.
+### Audio-only WebRTC mesh
 
-### Server-authoritative multiplayer
+Voice uses one `RTCPeerConnection` per remote participant. The client implements perfect-negotiation
+collision handling, trickle ICE, remote audio playback, real microphone mute through
+`MediaStreamTrack.enabled`, speaking detection, bounded ICE restart attempts, and explicit teardown.
+Supabase carries validated signalling metadata and presence; audio media stays peer-to-peer.
 
-- **PostgreSQL** is the single source of truth. Browser clients never write scores, phases, or deadlines directly.
-- **Row Level Security** enabled on every RoomRoast table (`enable row level security` in every migration).
-- **Security-definer** Postgres functions for every privileged action, with `set search_path = pg_catalog` baked into each body.
-- Public REST-shaped read surfaces live in **`SECURITY INVOKER`** projections (`roomroast_build_game_state`, `roomroast_build_lobby_state`) that re-derive the caller's identity from `auth.uid()` on every call.
-- A reusable `MultiplayerRpcAdapter` interface (`lib/multiplayer/room-client.ts`) injects a Supabase-compatible client into every wrapper; tests use scripted stub adapters so the contract can be exercised without a live backend.
+### Real-browser test design
 
-### Reconnect and refresh handling
-
-- Versioned, room-scoped reconnect hints in `localStorage`, *never* authoritative game state.
-- A `restoreMultiplayerLobby` helper deduplicates concurrent reconnect attempts so a refresh-during-reconnect only fires one RPC roundtrip (`tests/multiplayer-room-ui-integration.test.ts`).
-- A submission gate (`createSubmissionGate`) refuses to start a second concurrent RPC; a `latestRequestGuard` invalidates stale optimistic updates.
-- A reconnect-player RPC (`roomroast_reconnect_player`) rehydrates identity, host status, and voted/submitted state.
-
-### Roast Battle mode
-
-- Seven-phase server-authoritative machine: `lobby → roast_prompt → roast_submitting → roast_revealing → roast_voting → roast_results → final` (see `ROAST_BATTLE_PHASES` in `lib/multiplayer/roast-battle-types.ts`).
-- Anonymous reveal: author identity is hidden until the `roast_results` phase, enforced both in the SQL projection and the parser invariant.
-- **Self-vote prevention** by `BEFORE INSERT` trigger on `roomroast_roast_votes` rather than a `CHECK` constraint — the SQL uses a trigger because cross-table `CHECK` constraints would be invalid.
-- **One vote per player per round** enforced by a `UNIQUE (room_id, roast_round_id, player_id)` index.
-- **One submission per player per round** enforced by a `UNIQUE (room_id, roast_round_id, player_id)` index on `roomroast_roast_submissions`.
-- **Moderation baseline** in `lib/moderation/roast-moderation.ts`: trim, length clamp (2–280 chars), control-character rejection, and a configurable `DEFAULT_ROAST_BLOCKLIST` of targeted and slur terms applied both client-side and via PostgreSQL POSIX regex (`\y` word boundaries) in the migration.
-- **Report action** via `roomroast_report_roast` for hostile submissions.
-- Server-defined "rule of three" prompts per round; client picks them up from state and renders them.
-
-### Reactions
-
-- Nine reaction IDs (`wow`, `angry`, `surprised`, `heart`, `blush`, `rage`, `grin`, `laugh`, `dying-laugh`) allowlisted in `lib/reactions/reaction-config.ts`.
-- 2-second per-player cooldown (`clearsReactionCooldown`), validated in `tests/reactions.test.ts`.
-- Phase-bound: reactions are accepted only during `question`, `reveal`, and `leaderboard`, not in lobby/final.
-
-### Quiz content + AI quiz generation
-
-- A seeded quiz library in `lib/quiz-data.ts` for instant demos.
-- A persisted user quiz library (`Quiz[]` in `localStorage` + AI-generated variants).
-- An authenticated `/api/quiz-generator` route with server-side rate-limiting, schema validation, openAI provider, and a deterministic mock fallback when the API key is absent.
-
-### Lobby + game UI
-
-- Live lobby projection (`roomroast_build_lobby_state`) returns player nicknames, avatars, and connection state but never player IDs or session tokens.
-- Real-time-lite channel: a `roomroast_lobby_invalidations` row is bumped on every relevant mutation, and a `Realtime` publication forwards only `{ room_code, revision, invalidated_at }` — clients refetch authoritative state, they never mutate from the payload.
-- Host controls: start, advance, pause/resume, manual reveal, leaderboard, end game.
-- Player controls: submit, retain answer lock, scroll reactions, see reveal/leaderboard/final.
-
-### Persistence and accessibility
-
-- Reduced-motion CSS tokens (`--motion-instant`, `--motion-micro`, `--motion-component`, `--motion-section`) respected across animations.
-- Persistent quizzes, results (last 20), per-tab session IDs.
-- Visible 3px focus rings, labelled controls, live regions for round/phase changes, 44px minimum tap targets.
-- Color is never the only signal: every state has text, iconography, or shape.
-
----
-
-## Screenshots and Demo
-
-Screenshots are committed to `docs/screenshots/` once polished captures exist. Today, the placeholders below are intentional — do not treat the missing images as bugs.
-
-<!-- TODO: place screenshots inside docs/screenshots/ before publishing.
-     Suggested filenames:
-       docs/screenshots/landing.png
-       docs/screenshots/host-setup.png
-       docs/screenshots/lobby.png
-       docs/screenshots/active-round.png
-       docs/screenshots/roast-battle.png
-       docs/screenshots/leaderboard.png
-       docs/screenshots/final-podium.png
--->
-
-<!-- DEMO VIDEO: link a public demo once one is recorded. -->
-<!-- LIVE URL: link a deployment once it ships. -->
-
-The jester mascot and logo PNGs referenced by the UI live under `public/` (`roomroast-logo-v2.png`, `roomroast-jester-mascot.png`, `roomroast-jester-mascot-clean.png`). They are documented as **technical fallbacks** in [`docs/brand-assets.md`](docs/brand-assets.md), not final brand assets.
-
----
-
-## How RoomRoast Works
-
-Two transports live side by side, chosen per room by [`lib/multiplayer/contracts.ts`](lib/multiplayer/contracts.ts):
-
-1. **`local-demo`** — the fixed `RR` room uses `BroadcastChannel` + `localStorage` for cross-tab sync. No backend required. Useful for the landing-page preview.
-2. **`supabase`** — every other code path goes through `auth.uid()`-validated RPCs.
-
-The lifecycle, end to end:
-
-1. **Host signs in** (real Supabase auth or in-process demo fallback).
-2. **Host creates a room** → `roomroast_create_room` binds quiz, settings, public questions, and private correctness data into a server record.
-3. **Server returns a code** and the host's session ID; the browser stores only `{ roomCode, clientSessionId }` for reconnect.
-4. **Players join** through `/join` with a code, nickname, and avatar → `roomroast_join_room` decides whether to join, reconnect, rejoin, or reject (full, started, closed, taken).
-5. **Lobby sync** flows through `roomroast_lobby_invalidations` (Realtime channel emits only `{ room_code, revision, invalidated_at }`; clients refetch authoritative state).
-6. **Host starts the game** → `roomroast_start_game` is host-only, locks eligibility, and inserts `roomroast_round_players` rows.
-7. **Each round** is a strict phase machine on the server. Players call `roomroast_submit_answer` or `roomroast_submit_roast`; the server enforces deadlines, eligibility, and idempotency.
-8. **Reveal, voting, and results** are phase-gated. Daylight between phases never lets a client mutate authoritative state from the realtime payload.
-9. **Host advances** (`roomroast_advance_game`, `roomroast_close_roast_voting`, `roomroast_advance_roast_round`) — only after the server-side precondition holds.
-10. **Reconnect** restores player identity, host status, and submitted/voted state. The browser keeps a versioned, room-scoped hint so a refresh-during-reconnect only fires one RPC roundtrip.
-
-The shared base URL contract is documented in [`docs/route-matrix.md`](docs/route-matrix.md) and the deployment / runtime walkthrough in [`docs/local-supabase-runtime.md`](docs/local-supabase-runtime.md).
-
----
-
-## Technical Highlights
-
-### Server-authoritative multiplayer
-
-The browser is treated as untrusted. Every important action — create room, join, start, submit answer, cast vote, close voting, resolve round, advance — is a Postgres function, not a REST on a single table. The schema separates **public** projection tables (joins, lobby, current question) from **private** correctness tables (correct index, explanation). Browser code never selects the private columns.
-
-### Reconnect and connection handling
-
-`lib/multiplayer/reconnect-storage.ts` retains only `{ roomCode, clientSessionId, version }` in `localStorage`. The server-side `roomroast_reconnect_player` rebuilds host status, eligibility, and the participant session from scratch — no player IDs, scores, or phases are ever trusted from the client hint. A `restoreMultiplayerLobby` helper deduplicates concurrent reconnects. A `createSubmissionGate` blocks duplicate in-flight RPCs; a `latestRequestGuard` invalidates stale optimistic UI after a successful refetch. See `tests/multiplayer-room-ui-integration.test.ts` for the contract tests.
-
-### Roast Battle mode
-
-Distinct from the quiz mode, Roast Battle adds a free-text rhythm:
-
-1. Host starts the battle (`roomroast_start_roast_battle`).
-2. Players submit roasts (`roomroast_submit_roast`) — no correctness, anonymized.
-3. The server trims, length-clamps, control-rejects, and runs a moderation check.
-4. Host opens reveal (`roomroast_open_roast_voting`), which copies submissions to an anonymous reveal table.
-5. Players vote (`roomroast_cast_roast_vote`) — server refuses duplicates and self-votes.
-6. Host closes voting (`roomroast_close_roast_voting`) — server resolves scoring idempotently.
-7. Host advances (`roomroast_advance_roast_round`) — server stamps `round_resolved_at` once and clears deadlines.
-
-A `ROOMROAST_INVALID_MODE` error code gives a typed, retryable message when a Roast Battle RPC is called on a quiz room.
-
-### Supabase and database security
-
-- **PostgreSQL 15+** with Row Level Security enabled on every RoomRoast table.
-- **Security-definer** RPCs use `set search_path = pg_catalog` to prevent search-path injection.
-- Every application table reference in RPC bodies is qualified: `public.roomroast_…`, never a bare identifier.
-- Service-role credentials are never read by the browser — `NEXT_PUBLIC_SUPABASE_URL` + a publishable key are the only env vars exposed to the client.
-- Authenticated role grants on server-only RPCs are explicit (`grant execute on function … to authenticated`).
-- A self-vote trigger raises `ROOMROAST_SELF_VOTE_FORBIDDEN` instead of a CHECK constraint that PostgreSQL would refuse.
-
----
+The authenticated Playwright harness is designed to provision isolated users from Node, sign each
+user into a separate browser context through the real login UI, and exercise the public RPC-backed
+application. It is configured to record traces, screenshots, video, browser errors, and run
+identifiers on failure, then delete data in foreign-key-safe order and verify that rooms, voice
+sessions, and signals are gone.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph Browser
-    UI["Next.js App Router (app/, components/)"]
-    Client["Multiplayer client wrappers<br/>(lib/multiplayer/room-client.ts,<br/>roast-battle-client.ts)"]
-    UI --> Client
-  end
+    UserA["Browser A<br/>Next.js + React"] <--> Voice["Peer-to-peer<br/>WebRTC audio"]
+    Voice <--> UserB["Browser B<br/>Next.js + React"]
 
-  subgraph Local["Browser-only demo (no backend)"]
-    Broadcast["BroadcastChannel"]
-    Storage["localStorage + sessionStorage"]
-    Broadcast <--> Storage
-    UI -. "local-demo transport" .-> Broadcast
-  end
+    UserA -->|sign in| Auth["Supabase Auth"]
+    UserB -->|sign in| Auth
 
-  subgraph Supabase["Supabase (validated config required)"]
-    Auth["Supabase Auth<br/>email/password + anonymous"]
-    PostgREST["PostgREST"]
-    Realtime["Realtime channel<br/>roomroast_lobby_invalidations only"]
-    RPCs["SECURITY DEFINER Postgres RPCs<br/>7 migrations in supabase/migrations/"]
-    DB[("PostgreSQL<br/>RLS on every RoomRoast table")]
-    Auth --> DB
-    PostgREST --> RPCs
-    RPCs --> DB
-    DB -. invalidation rows .-> Realtime
-  end
+    UserA -->|validated RPC actions and reads| RPC["PostgreSQL RPC layer"]
+    UserB -->|validated RPC actions and reads| RPC
+    RPC --> DB[("PostgreSQL<br/>RLS + authoritative state")]
 
-  subgraph AI["AI quiz generation (server-only)"]
-    OpenAI["OpenAI API<br/>OPENAI_API_KEY"]
-    Fallback["Deterministic mock fallback"]
-    OpenAI --> Fallback
-  end
+    DB -->|sanitized invalidation row| Realtime["Supabase Realtime"]
+    Realtime -->|refetch signal| UserA
+    Realtime -->|refetch signal| UserB
 
-  Client -- "auth.uid() + RPC calls" --> Supabase
-  UI -- "/api/quiz-generator" --> AI
+    UserA -->|voice signalling metadata| Signal["Voice RPCs + Realtime"]
+    UserB -->|voice signalling metadata| Signal
+    Signal --> DB
+
+    Tests["Playwright Node runner"] -->|isolated browser contexts| UserA
+    Tests -->|test-only provisioning and cleanup| Auth
+    Tests -->|test-only cleanup| DB
 ```
 
-The diagram reflects today's reality: only the public questions, lobby invalidations, and reactions are streamed in realtime; correctness is locked away server-side.
+### Data flow
 
----
+- **Authentication:** Supabase establishes the user identity used by every protected room RPC.
+- **Room actions:** create, join, leave, start, answer, and advance requests are validated and
+  committed by PostgreSQL functions.
+- **State reads:** lobby and game projections are rebuilt for the authenticated caller and parsed by
+  strict TypeScript runtime validators before rendering.
+- **Realtime:** database changes publish an invalidation; clients refetch rather than render the
+  event payload as state.
+- **Voice:** Supabase validates and relays signalling metadata. Once negotiated, microphone audio
+  moves directly between peers.
 
-## Tech Stack
+## Multiplayer authority model
 
-Generated from `package.json` and observed configuration:
-
-| Layer | Choice |
+| Responsibility | Authority |
 | --- | --- |
-| Framework | Next.js `16.2.9` (App Router) |
-| UI | React `19.2.4`, Tailwind CSS `^4`, `motion` `^12.42.2` |
-| Language | TypeScript `^5` (strict) |
-| Realtime backend | Supabase (`@supabase/supabase-js` `^2.108.2`) |
-| Database | PostgreSQL (via Supabase migrations) |
-| AI provider | `openai` `^6.46.0` (server-side only) |
-| Auth | Supabase email/password + anonymous-with-CAPTCHA + demo fallback |
-| Lint | ESLint `^9` (`eslint-config-next` `16.2.9`) |
-| Tests | Node's built-in `node:test` runner (compiled through `tsconfig.test.json`) |
-| Typecheck | `tsc --noEmit --incremental false` |
-| Local DB | Supabase CLI `2.109.1` pinned via `supabase/config.toml` |
+| Authentication and room membership | Server |
+| Host permissions | Server |
+| Phase, active round, and deadline | Server |
+| Answer eligibility and acceptance | Server |
+| Scoring, streaks, statistics, and final ranking | Server |
+| Realtime event validation followed by refetch | Client requests; server response is authoritative |
+| Rendering, focus, and local interaction feedback | Client |
+| Microphone track enabled state | Client |
+| Voice-session membership and signalling validation | Server |
+| WebRTC media connection | Peers |
 
-There is no Docker dependency for the **local-demo** transport — only `npm install && npm run dev` is required for that path.
+### Host-departure contract
 
----
+The current code intentionally has no host transfer:
 
-## Repository Structure
+- A lone host leaving an open lobby closes the room.
+- A host cannot leave an open lobby while another active player remains.
+- A host cannot leave after gameplay begins.
+- Reloading uses the reconnect path and is not treated as an explicit departure.
+- No browser promotes itself or becomes locally authoritative.
+
+These rules are enforced by `roomroast_leave_room`, not inferred by the UI.
+
+## Technology stack
+
+| Responsibility | Technology |
+| --- | --- |
+| Frontend | Next.js 16 App Router, React 19, TypeScript, Tailwind CSS 4, Motion |
+| Backend and data | Supabase Auth, PostgreSQL, PostgREST RPCs, Supabase Realtime |
+| Multiplayer safety | Row-level security, security-definer RPCs with fixed search paths, runtime schema validation |
+| Voice | WebRTC, Media Capture and Streams APIs, Supabase-backed signalling |
+| Optional AI | Server-only OpenAI SDK route with authentication, validation, and request limits |
+| Testing | Node test runner, Playwright, axe-core, TypeScript, ESLint |
+
+No public deployment URL or CI workflow is present in the repository, so this README reports local
+verification rather than displaying a deployment or CI badge.
+
+## Testing and verification
+
+### Verified
+
+The latest repository verification reports:
 
 ```text
-app/                     App Router pages
-  host/                  Host setup UI
-  join/                  Join code entry
-  room/[code]/           Lobby + game shell, picks transport per code
-  quizzes/, quiz-sets/   Library + AI-assisted editor
-  auth/, login/, signup/ Auth flows (Supabase + demo fallback)
-components/             Shared UI (lobby, game, theme, brand, layout)
-  multiplayer-lobby.tsx  Host-controlled lobby UI
-  multiplayer-game.tsx   Server-state game UI
-  roast-battle-game.tsx  Roast Battle phase UI
-hooks/                   useAuth, use-game-reactions
-lib/
-  multiplayer/           Transport contracts + SafeFetch wrappers
-  supabase*/             Client creation (lazy, with config check)
-  moderation/            Blocklist + length/clamp checks (JS parity with PG regex)
-  ai-quiz/               Server-side generator with mock fallback
-  reactions/             Reaction ids, validation, cooldowns
-  game/, quiz-data.ts, roasts.ts  Local-demo scoring + content
-  types.ts               Shared domain types
-supabase/
-  config.toml            Local-only config, no remote link
-  migrations/            7 ordered SQL migrations
-tests/                   node:test units + multi-user adapter scripts
-docs/                    route-matrix, design-system, brand-assets, runtime
+TypeScript typecheck        Passed
+ESLint                      Passed
+Automated tests             218 / 218 passed
+Production build            Passed
+Public Playwright tests     8 / 8 passed
+Authenticated discovery    6 scenarios discovered
+git diff --check            Passed
 ```
 
----
+The 218-test suite covers application logic and database/security contracts, including room
+lifecycle RPCs, authoritative game transitions, projections, invalidation behavior, domain events,
+replays, spectators, analytics, progression, reactions, and voice foundations.
 
-## Local Development
+The eight public Playwright tests cover the landing-to-host path, the labelled demo lifecycle,
+production/demo isolation, microphone safety, keyboard-accessible mobile navigation, the recoverable
+404, replay rendering, spectator controls, and private-by-default progression surfaces.
+
+"Six scenarios discovered" confirms that Playwright loads and enumerates the authenticated files. It
+does **not** mean the authenticated scenarios have run.
+
+### Pending runtime verification
+
+The authenticated suite is implemented but was not executed because the required local Supabase
+stack could not start while Docker Desktop's Linux engine was unhealthy. It is not reported as
+passing until it runs against an isolated local or remote test project.
+
+The discovered scenarios are:
+
+1. **Real two-client winner lifecycle:** two authenticated users create/join, play every round,
+   submit through the UI, and compare the authoritative winner, score, statistics, current-player
+   markers, and host-another-game/home actions on both clients.
+2. **Reload and reconnect:** a submitted participant reloads, restores the authoritative phase,
+   answer lock, score, and voice cleanup/reinitialization, and cannot submit twice or bypass the
+   server deadline.
+3. **Host-departure rejection:** the populated-lobby and active-game restrictions are asserted
+   against the UI, RPC response, and database.
+4. **Lone-host closure:** leaving an otherwise empty lobby closes the room and records departure.
+5. **Stale-state convergence:** rapid refresh, duplicated invalidations, and delayed projections
+   converge without duplicate players, submissions, or phantom phases.
+6. **Twenty-player presentation fixture:** after creating a real authenticated room, the test injects
+   a mocked 20-player projection to stress lobby and final-results layout at desktop and 390 px.
+
+Scenario six is a **presentation-only fixture**, not a 20-user backend concurrency or load test.
+
+### Failure evidence and cleanup
+
+Authenticated runs are configured to retain failure traces, screenshots, and video. The harness
+attaches generated run, room, and test-user identifiers; captures console and page errors; performs
+foreign-key-ordered cleanup with a Node-only service-role client; deletes test users; and verifies
+that rooms, voice sessions, and voice signals are no longer present.
+
+## Accessibility and resilience
+
+### Verified now
+
+- Reduced-motion media queries disable nonessential animation.
+- Visible focus styles and keyboard-operated mobile navigation are covered by public browser tests.
+- Interactive controls use clear accessible names, live status regions, and responsive layouts.
+- Shared controls and primary actions preserve 44 px minimum touch targets in the visual system.
+- Public browser tests fail on uncaught page errors and unexpected console errors.
+
+### Implemented, pending authenticated runtime
+
+- axe-core WCAG 2 A/AA and 2.1 A/AA audits on landing, lobby, active question, answer reveal, and
+  final results.
+- Heading-order and visible-keyboard-focus assertions.
+- Reduced-motion execution during a live two-client game.
+- Desktop and 390 px horizontal-overflow checks.
+- 44 px touch-target assertions in the 20-player presentation fixture.
+- Authenticated console-error checks, reconnect checks, stale-event convergence, and cleanup checks.
+
+## Local development
+
+### Prerequisites
+
+- Node.js 20 or newer
+- npm
+- Docker Desktop or another Docker-compatible engine for the local Supabase stack
 
 ### 1. Clone and install
 
 ```bash
 git clone https://github.com/tanzeemmahib/roomroast.git
 cd roomroast
-npm install
+npm ci
 ```
 
-### 2. Try the browser-only demo (no backend)
+### 2. Start and reset local Supabase
+
+The checked-in configuration and 13 ordered migrations live in `supabase/`.
+
+```bash
+npx --yes supabase@2.109.1 start
+npx --yes supabase@2.109.1 db reset --local
+npx --yes supabase@2.109.1 status
+```
+
+Create an ignored `.env.local` with the browser-safe values returned by the local stack:
+
+```text
+NEXT_PUBLIC_SUPABASE_URL=<local Supabase API URL>
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<local publishable or anon key>
+```
+
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` remains supported as a legacy fallback. Do not place a service-role
+key, database password, JWT secret, or provider secret in a `NEXT_PUBLIC_` variable.
+
+### 3. Run the application
 
 ```bash
 npm run dev
 ```
 
-Open `http://localhost:3000`, click into the landing preview, and use **Join code `RR482`** to test the in-tab multiplayer flow. Open a second tab on the same browser profile to see live cross-tab sync.
+Open `http://localhost:3000`. A clearly labelled browser-local demo is available for product
+exploration; authenticated multiplayer requires the configured Supabase stack.
 
-### 3. Set up local Supabase (optional, for internet multiplayer + Roast Battle end-to-end)
+### Optional server-side features
 
-From [`docs/local-supabase-runtime.md`](docs/local-supabase-runtime.md):
+These variables are optional and must remain server-side unless their name explicitly begins with
+`NEXT_PUBLIC_`:
 
-```powershell
-docker version
-npx --yes supabase@2.109.1 start
-npx --yes supabase@2.109.1 db reset --local
-```
+| Variable | Purpose |
+| --- | --- |
+| `OPENAI_API_KEY` | Live AI quiz generation and AI game-master processing |
+| `OPENAI_QUIZ_MODEL` | Optional quiz-generation model override |
+| `ROOMROAST_AI_WORKER_SECRET` | Internal AI worker authorization |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only analytics/internal operations |
+| `VOICE_STUN_URLS` | Custom STUN configuration |
+| `VOICE_TURN_URLS` | Custom TURN configuration |
+| `VOICE_TURN_SHARED_SECRET` | Server-side ephemeral TURN credential generation |
 
-`docker version` must show both **Client** and **Server** sections — Docker Desktop's backend must be running. On a host where Docker is offline, this step is the documented blocker.
+See [`docs/local-supabase-runtime.md`](docs/local-supabase-runtime.md) for the database runtime
+walkthrough and [`docs/authenticated-e2e.md`](docs/authenticated-e2e.md) for isolated E2E setup.
 
-The reset must apply these migrations in order:
+## Test commands
 
-1. `20260712160000_roomroast_multiplayer_foundations.sql`
-2. `20260712190000_roomroast_room_lifecycle_rpcs.sql`
-3. `20260713120000_roomroast_room_lifecycle_controls.sql`
-4. `20260713150000_roomroast_lobby_projection.sql`
-5. `20260713180000_roomroast_lobby_realtime_invalidations.sql`
-6. `20260722120000_roomroast_authoritative_game_loop.sql`
-7. `20260801120000_roomroast_roast_battle.sql`
+All commands below exist in `package.json`.
 
-After reset, copy the URL and publishable key into `.env.local` (gitignored):
+| Command | Purpose |
+| --- | --- |
+| `npm run typecheck` | Strict TypeScript validation without emitting files |
+| `npm run lint` | ESLint across the repository |
+| `npm test` | Compile the test target and run the 218-test Node suite |
+| `npm run build` | Create the production Next.js build |
+| `npm run test:e2e` | Run the eight public Playwright tests |
+| `npm run test:e2e:headed` | Run public Playwright tests with a visible browser |
+| `npm run test:e2e:auth` | Run authenticated real-multiplayer tests against an approved test target |
+
+Authenticated E2E requires:
 
 ```text
-NEXT_PUBLIC_SUPABASE_URL=<local API URL>
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<local anonymous key>
+ROOMROAST_E2E_SUPABASE_URL
+ROOMROAST_E2E_SUPABASE_PUBLISHABLE_KEY
+ROOMROAST_E2E_SUPABASE_SERVICE_ROLE_KEY
+ROOMROAST_E2E_BASE_URL                # optional; defaults to http://127.0.0.1:3101
+ROOMROAST_E2E_ALLOW_REMOTE            # explicit opt-in for a dedicated HTTPS test project
 ```
 
-### 4. Optional AI quiz generation
+The service-role value is consumed only by the Node test harness and is never sent to browser code.
+The configuration refuses non-local targets unless the hostname is clearly test/staging or the
+dedicated remote-test override is explicitly enabled. Never run authenticated tests against a
+production Supabase project.
 
-Add `OPENAI_API_KEY` to `.env.local` **without** the `NEXT_PUBLIC_` prefix — it must never reach the browser. When absent, `/api/quiz-generator` falls back to a deterministic mock so the app still works end-to-end.
+## Repository structure
 
----
+```text
+app/                         Next.js pages and server route handlers
+components/                  Product UI, multiplayer screens, and voice controls
+hooks/                       Shared React hooks
+lib/
+  multiplayer/              RPC clients, runtime parsers, reconnect, invalidation
+  voice/                    WebRTC media, signalling, quality, and lifecycle
+  replay/                   Event-stream replay reconstruction
+supabase/
+  migrations/               13 ordered PostgreSQL migrations
+e2e/
+  support/                  Auth provisioning, cleanup, accessibility helpers
+  *.spec.ts                 Public and authenticated Playwright scenarios
+tests/                       218 Node unit, integration-contract, and security tests
+docs/                        Runtime, design, route, E2E, and screenshot documentation
+public/                      Brand and atmospheric assets
+```
 
-## Environment Variables
+## Security model
 
-Documented by **name only**. Never commit real values.
+- RPCs derive the caller from Supabase authentication instead of accepting a client-provided user or
+  host flag.
+- Privileged mutations are server-authoritative PostgreSQL functions with explicit grants, fixed
+  search paths, and qualified table references.
+- Row-level security protects application tables, while private answer data is separated from public
+  question projections.
+- TypeScript parsers reject malformed RPC and realtime payloads before UI state changes.
+- Database uniqueness and deadline checks enforce one accepted answer per eligible player per round.
+- Voice signalling is membership-bound, schema-validated, size-limited, and flood-bounded.
+- Provider and service-role credentials remain in server or Node test processes; browser bundles
+  receive only explicitly public Supabase configuration.
+- Authenticated test cleanup is guarded by target checks and deletes dependent records before users
+  and rooms.
 
-| Variable | Where it's read | Required for |
-| --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | `lib/supabase.ts`, `lib/supabase/multiplayer-client.ts` | Real multiplayer transport |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Same files. Newer surface. Preferred over the legacy key. | Real multiplayer transport |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Same files. Legacy alternative read as a fallback. | Real multiplayer transport (legacy) |
-| `OPENAI_API_KEY` | `lib/ai-quiz/*`. **Server-only** — never put a `NEXT_PUBLIC_` prefix here. | Live AI quiz generation |
+## Current status and next milestone
 
-Never commit or commit history:
+The strongest unverified area is not hidden: authenticated two-client runtime behavior still needs
+execution against a healthy isolated Supabase target.
 
-- A Supabase `service_role` key.
-- A Supabase JWT secret.
-- A Postgres connection string with a password.
-- The OpenAI API key.
-- Any `supabase status` output that includes an access token.
+The next five steps are deliberately narrow:
 
----
+1. Repair Docker Desktop's Linux engine or configure a dedicated isolated Supabase test project.
+2. Reset the test database and run `npm run test:e2e:auth`.
+3. Fix only failures demonstrated by runtime evidence.
+4. Repeat the full authenticated suite enough times to assess flakiness.
+5. Confirm every run leaves no test users, rooms, sessions, or signals.
 
-## Testing and Validation
+## Why this project is technically useful
 
-All four gates pass on the current host today. Last run, 2026-07-27:
-
-| Command | Exit | Notes |
-| --- | ---: | --- |
-| `npm run typecheck` | 0 | `tsc --noEmit --incremental false` |
-| `npm run lint` | 0 | `eslint` over the whole repo |
-| `npm test` | 0 | **172 / 172 tests pass** |
-| `npm run build` | 0 | All routes generated; static and dynamic split captured |
-
-Test categories implemented today (filenames under `tests/`):
-
-- `logic.test.ts` — local scoring engine and rule of three.
-- `reactions.test.ts` — reaction ids, allowlists, cooldown, phase binding.
-- `ai-quiz-generator.test.ts` — request validation, rate limit, mock fallback.
-- `multiplayer-foundations.test.ts` — schema invariants, RLS posture, search-path hardening.
-- `multiplayer-lobby-controls-ui.test.ts` — UI does not touch authoritative state.
-- `multiplayer-lobby-projection.test.ts` — server projection, membership check.
-- `multiplayer-lobby-realtime-frontend.test.ts` — client wraps realtime as invalidation.
-- `multiplayer-lobby-realtime-invalidation.test.ts` — invalidation trigger correctness.
-- `multiplayer-room-controls.test.ts` — host-only controls.
-- `multiplayer-room-ui-integration.test.ts` — full player UI under a scripted adapter.
-- `multiplayer-game-loop.test.ts` — round resolution, scoring, advance semantics.
-- `roast-battle-mode.test.ts` — migration contract, parser invariants, self-vote trigger, RLS grants per table.
-- `roast-battle-multi-user.test.ts` — multi-user submit/vote/advance flow against a stub adapter.
-- `roast-blocklist-contract.test.ts` — JS parity tests for the SQL `\y` word-boundary regex.
-
-> Live PostgreSQL integration tests (against a real Supabase database) are **not** yet part of the suite. They run against a stub RPC adapter. The full runtime assertion is in `docs/local-supabase-runtime.md` and awaits Docker.
-
-The full `npm test` run completes in a few seconds. If you want a faster compile-only smoke test that builds the same `.test-build/` artifacts without executing any test files, use `npm run typecheck`. To filter the test runner to a single file or pattern, see `node --help test` for the `--test-name-pattern` and positional-path options.
-
-The `test` script compiles through `tsconfig.test.json` first, so all referenced modules must typecheck before the suite can run.
-
----
-
-## Current Limitations
-
-The list is honest, not a list of marketing unknowns:
-
-- **Live PostgreSQL validation** is blocked on this host by the missing Docker backend. The schema is source-reviewed and migration-tested (every table, trigger, and grant is asserted), but a true reset-and-replay pass still needs a Docker-equipped machine.
-- **No Playwright multi-browser suite** today. End-to-end multiplayer flow is exercised through a scripted adapter that stands in for Supabase. Adding Playwright is on the roadmap.
-- **Voice chat is not yet production-ready.** Foundations listed under *Project Status* ship today (`lib/voice/` + `components/voice/`); full real-time multi-device voice calling is still under development and has not been verified as production-ready.
-- **No production deployment yet.** Local Supabase is the only verified environment for now.
-- **Mobile polish is partial.** The layouts are responsive and accessible, but a dedicated mobile QA pass has not been written up.
-- **No analytics, no progression, no replay system.** The repository is honest about the gap rather than implying these are wired up.
-- **Anonymous multiplayer guest sign-in** depends on CAPTCHA + Supabase anonymous auth — a deploy must keep both configured, and end-to-end verification still depends on a live database.
-
----
-
-## Roadmap
-
-Items traceable to repository state, not invented vision:
-
-1. **End-to-end PostgreSQL validation** — run `npx supabase db reset --local` against a Docker-equipped host, then add an integration test that exercises every Roast Battle security property (`ROOMROAST_SELF_VOTE_FORBIDDEN`, duplicate-submission idempotency, host-only close voting, score idempotency, RLS direct-access rejection).
-2. **Playwright multi-browser suite** — three browser profiles, deterministic quiz fixtures, network interruption simulation, host/player reconnect.
-3. **Voice production-readiness** — the `lib/voice/` foundations and `components/voice/` surfaces already exist; the next milestone is cross-browser, multi-device runtime validation, a real end-to-end voice-session test in `tests/`, and a sign-off pass before the README can drop the "still under development, not verified as production-ready" caveat.
-4. **Mobile QA** — extended viewport coverage, touch-target audit, reduced-motion replay on real devices.
-5. **Anonymous-replay protection** — extend the moderation layer with rate-limit telemetry and a denylist surfacing UI for the host.
-
----
-
-## What I Learned
-
-The genuine lessons, not the cliché ones:
-
-- **Server authority is the only way to stop frontend drift.** Even with strict parsers and React state discipline, the easiest way out of every multiplayer bug I hit was moving the rule into a Postgres function and asserting it from both sides.
-- **The realtime channel is for "refetch me", not for "render me".** Streaming intent (room update, vote) instead of state (the row) is the difference between a multiplayer system that survives dropped messages and one that double-counts them.
-- **Reconnects are the test that matters most.** Most "two-player" tests pass with both players clicking in lockstep. Real life is different. Building `restoreMultiplayerLobby` to dedupe concurrent reconnects taught me more than any happy-path test.
-- **A `CHECK` constraint is not a foreign key.** PostgreSQL will refuse a cross-table `CHECK`. Realizing that, then reaching for a `BEFORE INSERT` trigger over a column-level `CHECK`, is the kind of lesson you only get by reading your own migration three times.
-- **Type-only parsers pay for themselves.** The `parseRoastBattleStateRpcResponse` invariant system is verbose, but it is the reason no client has ever trusted a malformed server payload.
-- **Validation beats paranoia.** Tests with stub adapters run instantly, cost nothing, and catch the contract regressions that actually hurt users. They are not a substitute for Playwright, but they are what kept this codebase green for weeks of fast iteration.
-
----
+RoomRoast demonstrates more than a collection of screens. It shows how to define authority in a
+multiplayer system, make realtime delivery tolerant of duplication and delay, restore users after
+refresh without trusting browser state, manage WebRTC lifecycle edge cases, and build test
+infrastructure that treats cleanup and environment safety as part of correctness.
 
 ## Author
 
-Built and maintained by **Tanzeem Mahib** — [github.com/tanzeemmahib](https://github.com/tanzeemmahib).
+Built by **Tanzeem Mahib** — [GitHub](https://github.com/tanzeemmahib).
